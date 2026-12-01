@@ -102,4 +102,11 @@ Matrix scale_by_constant(const Matrix* A, const double scale);
 void set_matrix_value(const double value, const size_t row, const size_t col,
                       Matrix* matrix);
 
+/**
+ * @brief Get the column of a matrix and return as a vector
+ *
+ * @param col
+ * @param matrix
+ * @return Vector
+ */
 Vector matrix_column(const size_t col, const Matrix* matrix);
