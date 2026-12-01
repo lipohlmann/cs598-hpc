@@ -1,81 +1,108 @@
 #include "gmres.h"
 
 #include <math.h>
+#include <stdlib.h>
 
 #include "operator.h"
 
-int gmres(Vector* x, const Vector* b, const double tol, const int max_iters,
+// y += alpha * x
+static void axpy(Vector* y, const double alpha, const Vector* x) {
+  for (size_t i = 0; i < y->size; i++) y->data[i] += alpha * x->data[i];
+}
+
+int gmres(Vector* x, const Vector* b, const double rel_tol, const int max_iters,
           void* ctx) {
   const size_t n = b->size;
+  Vector w = create_vector(n);
   Vector r = create_vector(n);
 
-  // r0 = b - Ax0, beta = ||r0||
-  Vector Ax = create_vector(n);
-  apply_A(&Ax, x, ctx);
+  // r0 = b - A x0, beta = ||r0||
+  apply_A(&w, x, ctx);
+  for (size_t i = 0; i < n; i++) r.data[i] = b->data[i] - w.data[i];
+  const double beta = sqrt(global_dot(&r, &r, ctx));
+  const double b_norm = sqrt(global_dot(b, b, ctx));
+  const double threshold = rel_tol * (b_norm > 0.0 ? b_norm : 1.0);
 
-  double beta = 0.0;
-  for (size_t i = 0; i < n; i++) {
-    r.data[i] = b->data[i] - Ax.data[i];
-    beta += r.data[i] * r.data[i];
-  }
-  beta = sqrt(beta);
-
-  // v = r0 / beta
-  Matrix v = create_matrix(n, n, 0);
-  for (size_t i = 0; i < n; i++) {
-    set_matrix_value(r.data[i] / beta, 0, i, &v);
+  if (beta < threshold) {
+    free_vector(&w);
+    free_vector(&r);
+    return 0;
   }
 
-  free_vector(&Ax);
+  // Krylov basis, one vector allocated per iteration; V[0] = r0 / beta
+  Vector* V = calloc((size_t)max_iters + 1, sizeof(Vector));
+  scale_vector_by_constant(1.0 / beta, &r);
+  V[0] = r;  // V owns r's memory from here on
 
-  Vector w = create_vector(n);
-  Matrix h = create_matrix(1, 0, 0);  // full Hessenberg matrix
-  Matrix R = create_matrix(1, 0, 0);  // Hessenberg matrix w/ rotations
-  Vector g = create_vector(1);
+  Matrix R = create_matrix(1, 0, 0);  // Hessenberg matrix w/ rotations applied
+  Vector g = create_vector(1);        // rotated right-hand side, beta * e1
+  Vector c = create_vector(0);        // Givens cosines
+  Vector s = create_vector(0);        // Givens sines
   g.data[0] = beta;
-  Vector hv = create_vector(n);
-  for (int j = 0; j < max_iters; j++) {
-    apply_A(&w, &v, ctx);
 
-    add_column_and_row(&h);
-    for (int i = 0; i < j; i++) {
-      Vector vi = matrix_column(i, &v);
-      double inner_product = dot(&w, &vi);
-      set_matrix_value(inner_product, i, j, &h);
-      hv = vi;
-      scale_vector_by_constant(-inner_product, &hv);
-      w = vector_addition(&w, &hv);
+  size_t m = 0;  // number of usable columns of R
+  int iters = -1;
+  for (int it = 0; it < max_iters; it++) {
+    const size_t j = (size_t)it;
+    add_column_and_row(&R);  // R is now (j + 2) x (j + 1)
+    append_zero(&g);
+    append_zero(&c);
+    append_zero(&s);
+
+    // Arnoldi, modified Gram-Schmidt
+    apply_A(&w, &V[j], ctx);
+    for (size_t i = 0; i <= j; i++) {
+      const double h_ij = global_dot(&w, &V[i], ctx);
+      set_matrix_value(h_ij, i, j, &R);
+      axpy(&w, -h_ij, &V[i]);
     }
-    set_matrix_value(sqrt(dot(&w, &w)), j + 1, j, &h);
-    if (matrix_value_at(j + 1, j, &h) < tol) {
+    const double h_next = sqrt(global_dot(&w, &w, ctx));  // h_{j+1,j}
+
+    // apply the previous rotations to the new column
+    for (size_t i = 0; i < j; i++) {
+      const double r_i = matrix_value_at(i, j, &R);
+      const double r_next = matrix_value_at(i + 1, j, &R);
+      set_matrix_value(c.data[i] * r_i + s.data[i] * r_next, i, j, &R);
+      set_matrix_value(-s.data[i] * r_i + c.data[i] * r_next, i + 1, j, &R);
+    }
+
+    // new rotation that zeroes h_{j+1,j}
+    const double h_jj = matrix_value_at(j, j, &R);
+    const double denom = hypot(h_jj, h_next);
+    if (denom == 0.0) break;  // breakdown with A singular
+    c.data[j] = h_jj / denom;
+    s.data[j] = h_next / denom;
+    set_matrix_value(denom, j, j, &R);  // R(j+1, j) stays 0
+
+    g.data[j + 1] = -s.data[j] * g.data[j];
+    g.data[j] *= c.data[j];
+    m = j + 1;
+
+    // ||b - A x_{j+1}|| = |g_{j+1}|. Also catches the lucky breakdown
+    // h_{j+1,j} = 0, so the division below is safe.
+    if (fabs(g.data[j + 1]) < threshold) {
+      iters = it + 1;
       break;
     }
 
-    for (size_t i = 0; i < n; i++) {
-      set_matrix_value(vector_value_at(j, &w) / matrix_value_at(j + 1, j, &h),
-                       i, j + 1, &v);
-    }
-
-    // update rotation Hessenberg
-    add_column_and_row(&R);
-    append_zero(&g);
-    if (j > 0) {
-      const double s = matrix_value_at(j, j - 1, &R) /
-                       sqrt(pow(matrix_value_at(j - 1, j - 1, &R), 2.0) +
-                            pow(matrix_value_at(j, j - 1, &R), 2));
-      const double c = matrix_value_at(j - 1, j - 1, &R) /
-                       sqrt(pow(matrix_value_at(j - 1, j - 1, &R), 2.0) +
-                            pow(matrix_value_at(j, j - 1, &R), 2));
-      for (int i = 0; i < j; i++) {
-        R.data[flat_index(j - 1, i, &R)] += c * matrix_value_at(i, j - 1, &h);
-        R.data[flat_index(j - 1, i, &R)] += s * matrix_value_at(i, j, &h);
-        R.data[flat_index(j, i, &R)] += -c * matrix_value_at(i, j, &h);
-        R.data[flat_index(j, i, &R)] += -c * matrix_value_at(i, j, &h);
-      }
-      g.data[j - 1] *= c;
-      g.data[j] *= -s;
-
-      if (g.data[j] < tol) return j;
-    }
+    V[j + 1] = create_vector(n);
+    for (size_t i = 0; i < n; i++) V[j + 1].data[i] = w.data[i] / h_next;
   }
+
+  // back substitution R y = g (y overwrites g), then x = x0 + V y
+  for (size_t i = m; i-- > 0;) {
+    for (size_t k = i + 1; k < m; k++)
+      g.data[i] -= matrix_value_at(i, k, &R) * g.data[k];
+    g.data[i] /= matrix_value_at(i, i, &R);
+  }
+  for (size_t i = 0; i < m; i++) axpy(x, g.data[i], &V[i]);
+
+  for (size_t i = 0; i <= (size_t)max_iters; i++) free_vector(&V[i]);
+  free(V);
+  free_vector(&w);
+  free_vector(&g);
+  free_vector(&c);
+  free_vector(&s);
+  free_matrix(&R);
+  return iters;
 }
