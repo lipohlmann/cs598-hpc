@@ -77,20 +77,28 @@ int main(int argc, char *argv[]) {
   //  - Cross-check: with mpirun -np 1 the residual history must match
   //    SerialJacobi iteration for iteration. Jacobi is deterministic, so the
   //    iteration count and solution must also match for -np 4, 6, 16.
-  //  - TODO: the solver is still dense; make it matrix-free.
   //  - TODO: time with MPI_Wtime around the solve.
   // ---------------------------------------------------------------------------
   if (world_rank == 0) printf("--- MPIJacobi (%d ranks) ---\n", world_size);
   Vector x_mpi = MPIJacobi(N, L, boundary_flag, tol, max_iters);
 
+  if (world_rank == 0)
+    printf("--- MPIJacobiMatrixFree (%d ranks) ---\n", world_size);
+  Vector x_mf = MPIJacobiMatrixFree(N, L, boundary_flag, tol, max_iters);
+
   if (world_rank == 0) {
     double max_diff = 0.0;
-    for (size_t i = 0; i < x_mpi.size; i++)
+    double max_diff_mf = 0.0;
+    for (size_t i = 0; i < x_mpi.size; i++) {
       max_diff = fmax(max_diff, fabs(x_serial.data[i] - x_mpi.data[i]));
+      max_diff_mf = fmax(max_diff_mf, fabs(x_serial.data[i] - x_mf.data[i]));
+    }
     printf("max |x_serial - x_mpi| = %.4e\n", max_diff);
+    printf("max |x_serial - x_mf|  = %.4e\n", max_diff_mf);
     free_vector(&x_serial);
   }
   free_vector(&x_mpi);
+  free_vector(&x_mf);
 
   MPI_Finalize();
 
