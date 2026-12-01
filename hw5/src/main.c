@@ -1,15 +1,25 @@
+#include <math.h>
 #include <mpi.h>
 #include <stdio.h>
 #include <stdlib.h>
 
 #include "matrix.h"
+#include "mpi_jacobi.h"
 #include "poisson.h"
 #include "serial_jacobi.h"
 #include "vector.h"
 
 int main(int argc, char *argv[]) {
-  (void)argc;
-  (void)argv;
+  // initialize MPI
+  MPI_Init(&argc, &argv);
+
+  // get number of processes
+  int world_size;
+  MPI_Comm_size(MPI_COMM_WORLD, &world_size);
+
+  // get the rank of the process
+  int world_rank;
+  MPI_Comm_rank(MPI_COMM_WORLD, &world_rank);
 
   // ---------------------------------------------------------------------------
   // user-set stuff here! ------------------------------------------------------
@@ -17,6 +27,8 @@ int main(int argc, char *argv[]) {
   size_t N = 11;
   double L = 1.0;
   int boundary_flag = 1;
+  double tol = 1e-8;
+  int max_iters = 1000;
   // ---------------------------------------------------------------------------
 
   // ---------------------------------------------------------------------------
@@ -49,41 +61,36 @@ int main(int argc, char *argv[]) {
   //      solver error is far below this just wastes iterations.
   // ---------------------------------------------------------------------------
 
-  Matrix A = CreatePoissonMatrix(N, L);
-  Vector b = CreateBoundaryVector(N, L, boundary_flag);
-
-  // solve here...
-  Vector x = SerialJacobi(&A, &b, 1e-8, 1000);
-
-  free_matrix(&A);
-  free_vector(&b);
-  free_vector(&x);
+  // serial reference solve: rank 0 only, otherwise every rank prints it
+  Vector x_serial = {0};
+  if (world_rank == 0) {
+    printf("--- SerialJacobi ---\n");
+    Matrix A = CreatePoissonMatrix(N, L);
+    Vector b = CreateBoundaryVector(N, L, boundary_flag);
+    x_serial = SerialJacobi(&A, &b, tol, max_iters);
+    free_matrix(&A);
+    free_vector(&b);
+  }
 
   // ---------------------------------------------------------------------------
-  // HW5 (2): MPI version -- TODO when you get there
-  //  - MPI_Init(&argc, &argv) at the very top, MPI_Finalize() at the end
-  //    (and drop the (void)argc/argv casts). Get rank and size from
-  //    MPI_COMM_WORLD.
-  //  - Only rank 0 prints. The dense A/b above are NOT used by the MPI solver
-  //    (it is matrix-free), so only build them on rank 0 for the P=1
-  //    cross-check.
+  // HW5 (2): MPI version
   //  - Cross-check: with mpirun -np 1 the residual history must match
   //    SerialJacobi iteration for iteration. Jacobi is deterministic, so the
   //    iteration count and solution must also match for -np 4, 6, 16.
-  //  - Time with MPI_Wtime around the solve; see mpi_jacobi.c for what to
-  //    time separately.
+  //  - TODO: the solver is still dense; make it matrix-free.
+  //  - TODO: time with MPI_Wtime around the solve.
   // ---------------------------------------------------------------------------
+  if (world_rank == 0) printf("--- MPIJacobi (%d ranks) ---\n", world_size);
+  Vector x_mpi = MPIJacobi(N, L, boundary_flag, tol, max_iters);
 
-  // initialize MPI
-  MPI_Init(&argc, &argv);
-
-  // get number of processes
-  int world_size;
-  MPI_Comm_size(MPI_COMM_WORLD, &world_size);
-
-  // get the rank of the process
-  int world_rank;
-  MPI_Comm_rank(MPI_COMM_WORLD, &world_rank);
+  if (world_rank == 0) {
+    double max_diff = 0.0;
+    for (size_t i = 0; i < x_mpi.size; i++)
+      max_diff = fmax(max_diff, fabs(x_serial.data[i] - x_mpi.data[i]));
+    printf("max |x_serial - x_mpi| = %.4e\n", max_diff);
+    free_vector(&x_serial);
+  }
+  free_vector(&x_mpi);
 
   MPI_Finalize();
 
