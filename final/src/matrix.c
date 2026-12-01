@@ -104,3 +104,17 @@ Vector matrix_column(const size_t col, const Matrix* matrix) {
     column.data[i] = matrix_value_at(i, col, matrix);
   return column;
 }
+
+void add_column_and_row(Matrix* matrix) {
+  const size_t n_rows = matrix->n_rows;
+  const size_t n_cols = matrix->n_cols;
+
+  const Matrix old_matrix = *matrix;
+  *matrix = create_matrix(n_rows + 1, n_cols + 1, old_matrix.is_diagonal);
+
+  for (size_t i = 0; i < n_rows; i++) {
+    for (size_t j = 0; j < n_cols; j++) {
+      set_matrix_value(matrix_value_at(i, j, &old_matrix), i, j, matrix);
+    }
+  }
+}

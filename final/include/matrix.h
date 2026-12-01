@@ -110,3 +110,11 @@ void set_matrix_value(const double value, const size_t row, const size_t col,
  * @return Vector
  */
 Vector matrix_column(const size_t col, const Matrix* matrix);
+
+/**
+ * @brief Adds a column and a row to a matrix. New row and column will be all
+ * 0's. Internal data is shifted accordingly.
+ *
+ * @param matrix
+ */
+void add_column_and_row(Matrix* matrix);
