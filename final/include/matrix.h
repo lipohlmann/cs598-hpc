@@ -103,7 +103,8 @@ void set_matrix_value(const double value, const size_t row, const size_t col,
                       Matrix* matrix);
 
 /**
- * @brief Get the column of a matrix and return as a vector
+ * @brief Get a copy of the column of a matrix and return as a vector. Release
+ * with free_vector.
  *
  * @param col
  * @param matrix
@@ -113,7 +114,8 @@ Vector matrix_column(const size_t col, const Matrix* matrix);
 
 /**
  * @brief Adds a column and a row to a matrix. New row and column will be all
- * 0's. Internal data is shifted accordingly.
+ * 0's. Internal data is shifted accordingly. DENSE MATRICES ONLY (does not
+ * check for diagonal matrix).
  *
  * @param matrix
  */

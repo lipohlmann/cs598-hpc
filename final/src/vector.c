@@ -42,4 +42,5 @@ void append_zero(Vector* vec) {
   *vec = create_vector(vec->size + 1);
   for (size_t i = 0; i < old_vector.size; i++)
     vec->data[i] = old_vector.data[i];
+  free(old_vector.data);
 }

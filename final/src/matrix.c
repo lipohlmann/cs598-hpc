@@ -117,4 +117,5 @@ void add_column_and_row(Matrix* matrix) {
       set_matrix_value(matrix_value_at(i, j, &old_matrix), i, j, matrix);
     }
   }
+  free(old_matrix.data);
 }
