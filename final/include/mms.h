@@ -8,10 +8,12 @@
 /**
  * @file mms.h
  * @brief Method of manufactured solutions (MMS) for the operator
- * \f$-\nabla^2 u + u = f\f$ with homogeneous Dirichlet conditions.
+ * \f$-\nabla^2 u + \mathbf{c}\cdot\nabla u + u = f\f$ with
+ * \f$\mathbf{c}=(1,1,1)\f$ and homogeneous Dirichlet conditions.
  *
  * Pick an exact solution \f$u_{ex}\f$, derive the forcing analytically as
- * \f$f=-\nabla^2 u_{ex}+u_{ex}\f$, solve \f$A u = b\f$ with
+ * \f$f=-\nabla^2 u_{ex}+\mathbf{c}\cdot\nabla u_{ex}+u_{ex}\f$, solve
+ * \f$A u = b\f$ with
  * \f$b = M f\f$ (M is the lumped GLL mass matrix), and compare \f$u\f$ with
  * \f$u_{ex}\f$. To use a different solution, edit mms_u_exact() and
  * mms_forcing() in src/mms.c. Because the operator enforces homogeneous
@@ -39,8 +41,10 @@ typedef struct {
 double mms_u_exact(double x, double y, double z, void* params);
 
 /**
- * @brief Forcing \f$f=-\nabla^2 u_{ex}+u_{ex}\f$ for mms_u_exact(), which is
- * \f$\left(\pi^2(16/L_x^2+4/L_y^2+9/L_z^2)+1\right)u_{ex}\f$.
+ * @brief Forcing \f$f=-\nabla^2 u_{ex}+\mathbf{c}\cdot\nabla u_{ex}+u_{ex}\f$
+ * for mms_u_exact(), which is
+ * \f$\left(\pi^2(16/L_x^2+4/L_y^2+9/L_z^2)+1\right)u_{ex}
+ * +\mathbf{c}\cdot\nabla u_{ex}\f$ with \f$\mathbf{c}=(1,1,1)\f$.
  */
 double mms_forcing(double x, double y, double z, void* params);
 
