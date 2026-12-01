@@ -9,7 +9,7 @@ ARCHFLAGS ?=
 include ../common.mk
 
 # ---- Assignment-specific settings ----
-TARGET  = midterm
+TARGET  = final
 SRCS    = $(wildcard src/*.c)
 OBJS    = $(SRCS:.c=.o)
 
