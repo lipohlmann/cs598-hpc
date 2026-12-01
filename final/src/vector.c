@@ -32,3 +32,7 @@ Vector vector_addition(const Vector* vec1, const Vector* vec2) {
     result.data[i] = vec1->data[i] + vec2->data[i];
   return result;
 }
+
+void scale_vector_by_constant(const double constant, Vector* vec) {
+  for (size_t i = 0; i < vec->size; i++) vec->data[i] *= constant;
+}

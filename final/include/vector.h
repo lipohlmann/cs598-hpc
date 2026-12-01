@@ -49,3 +49,11 @@ double dot(const Vector* v1, const Vector* v2);
  * @return Vector
  */
 Vector vector_addition(const Vector* vec1, const Vector* vec2);
+
+/**
+ * @brief Scale a vector by a constant value.
+ *
+ * @param constant
+ * @param vec
+ */
+void scale_vector_by_constant(const double constant, Vector* vec);
