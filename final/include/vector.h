@@ -57,3 +57,10 @@ Vector vector_addition(const Vector* vec1, const Vector* vec2);
  * @param vec
  */
 void scale_vector_by_constant(const double constant, Vector* vec);
+
+/**
+ * @brief Adds an additional column/row to a vector and initializes to 0.
+ *
+ * @param vec
+ */
+void append_zero(Vector* vec);

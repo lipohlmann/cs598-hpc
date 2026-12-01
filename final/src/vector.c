@@ -36,3 +36,10 @@ Vector vector_addition(const Vector* vec1, const Vector* vec2) {
 void scale_vector_by_constant(const double constant, Vector* vec) {
   for (size_t i = 0; i < vec->size; i++) vec->data[i] *= constant;
 }
+
+void append_zero(Vector* vec) {
+  const Vector old_vector = *vec;
+  *vec = create_vector(vec->size + 1);
+  for (size_t i = 0; i < old_vector.size; i++)
+    vec->data[i] = old_vector.data[i];
+}
