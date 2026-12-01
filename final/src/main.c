@@ -229,7 +229,6 @@ int main(int argc, char* argv[]) {
   QuadSet gll_quad = {0};
   Matrix M = {0};
   Matrix K = {0};
-  Matrix C = {0};
   Operator operator= { 0 };
   int* owner = NULL;  // rank that owns each element (rank 0 only)
 
@@ -278,7 +277,6 @@ int main(int argc, char* argv[]) {
   bcast_quad_set(&gll_quad, n_nodes_per_element, 0, MPI_COMM_WORLD);
   bcast_matrix(&M, 0, MPI_COMM_WORLD);
   bcast_matrix(&K, 0, MPI_COMM_WORLD);
-  bcast_matrix(&C, 0, MPI_COMM_WORLD);
   bcast_matrix(&operator.Kx, 0, MPI_COMM_WORLD);
   bcast_matrix(&operator.Ky, 0, MPI_COMM_WORLD);
   bcast_matrix(&operator.Kz, 0, MPI_COMM_WORLD);

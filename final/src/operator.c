@@ -13,7 +13,7 @@ void apply_A(Vector* y, const Vector* x, void* ctx) {
   timer_start(TIMER_KRONECKER);
   for (size_t e = 0; e < op->n_elements; e++)
     SerialLocalOperator(x->data + e * n3, y->data + e * n3, &op->Kx, &op->Ky,
-                        &op->Kz, &op->Mx, &op->My, &op->Mz);
+                        &op->Kz, &op->Mx, &op->My, &op->Mz, &op->C);
   timer_stop(TIMER_KRONECKER);
 
   // 2. sum contributions at shared nodes
@@ -64,6 +64,7 @@ void free_operator(Operator* op) {
   free_matrix(&op->Mx);
   free_matrix(&op->My);
   free_matrix(&op->Mz);
+  free_matrix(&op->C);
   free(op->element_ids);
   op->element_ids = NULL;
   free_vector(&op->mask);

@@ -59,12 +59,14 @@ size_t FlatIndex(const size_t i, const size_t j, const size_t k,
 /**
  * @brief Apply the local operator of one spectral element,
  * \f$y = (M_z\otimes M_y\otimes K_x + M_z\otimes K_y\otimes M_x +
- * K_z\otimes M_y\otimes M_x + M_z\otimes M_y\otimes M_x)\,u\f$.
+ * K_z\otimes M_y\otimes M_x + M_z\otimes M_y\otimes C +
+ * M_z\otimes C\otimes M_x + C\otimes M_y\otimes M_x +
+ * M_z\otimes M_y\otimes M_x)\,u\f$.
  *
  * The mass matrices Mx, My, Mz must be diagonal (GLL mass matrices, stored as
  * their n diagonal entries). Then each Kronecker product only needs one dense
- * 1D sweep (the stiffness direction) and the mass factors are pointwise
- * scalings: 3 n^4 multiply-adds instead of the 12 n^4 of four
+ * 1D sweep (stiffness + convection, added entrywise) and the mass factors are
+ * pointwise scalings: 3 n^4 multiply-adds instead of the 21 n^4 of seven
  * SerialTripleKroneckerProduct() calls, with no temporary vectors and unit
  * stride in every innermost loop. Layout: x fastest, then y, then z
  * (FlatIndex()).
@@ -77,7 +79,9 @@ size_t FlatIndex(const size_t i, const size_t j, const size_t k,
  * @param Mx Diagonal mass matrix in x
  * @param My Diagonal mass matrix in y
  * @param Mz Diagonal mass matrix in z
+ * @param C Dense n x n convection matrix (same in every direction)
  */
 void SerialLocalOperator(const double* restrict u, double* restrict y,
                          const Matrix* Kx, const Matrix* Ky, const Matrix* Kz,
-                         const Matrix* Mx, const Matrix* My, const Matrix* Mz);
+                         const Matrix* Mx, const Matrix* My, const Matrix* Mz,
+                         const Matrix* C);
