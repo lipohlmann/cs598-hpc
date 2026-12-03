@@ -28,7 +28,7 @@
 \pgfplotscreateplotcyclelist{hwcolors}{
   {red, mark=*}, {blue, mark=square*}, {teal, mark=triangle*},
   {orange, mark=diamond*}, {violet, mark=pentagon*}, {black, mark=o}}
-\newcommand{\effcsv}{../results/efficiency_local.csv}
+\newcommand{\effcsv}{../results/efficiency.csv}
 
 \title{\textbf{High Performance Parallel Computing \\ Homework 5: Domain Decomposition I}}
 \author{Liam Pohlmann, Alex Shaffer}
@@ -56,23 +56,23 @@ We start from $x^0 = 0$, so $r^0 = b$, and stop at the first $k$ with $\|r^k\|_2
 i.e.\ after gaining $d$ digits in the relative residual.
 
 \begin{algorithm}[htbp]
-\caption{Jacobi iteration for $Ax = b$ (dense $A$; \texttt{SerialJacobi})}
-\label{alg:jacobi}
-\begin{algorithmic}[1]
-\State $x^0 \gets 0$
-\For{$k = 0, 1, 2, \dots$}
-  \For{$i = 1, \dots, n$}
+  \caption{Jacobi iteration for $Ax = b$ (dense $A$; \texttt{SerialJacobi})}
+  \label{alg:jacobi}
+  \begin{algorithmic}[1]
+    \State $x^0 \gets 0$
+    \For{$k = 0, 1, 2, \dots$}
+    \For{$i = 1, \dots, n$}
     \State $\sigma_i \gets \sum_{j \ne i} a_{ij} x^k_j$
     \State $x^{k+1}_i \gets (b_i - \sigma_i)/a_{ii}$
     \State $r_i \gets b_i - \sigma_i - a_{ii}x^k_i$ \Comment{$= (b - Ax^k)_i$}
-  \EndFor
-  \State \textbf{if} $\|r\|_2 \le \mathrm{tol}\cdot\|r^0\|_2$ \textbf{then return} $x^{k+1}$
-\EndFor
-\end{algorithmic}
+    \EndFor
+    \State \textbf{if} $\|r\|_2 \le \mathrm{tol}\cdot\|r^0\|_2$ \textbf{then return} $x^{k+1}$
+    \EndFor
+  \end{algorithmic}
 \end{algorithm}
 
 \subsection*{Expected iteration count}
-The eigenvalues of $A$ are $\lambda_{pq} = \frac{4}{h^2}\left(\sin^2\frac{p\pi}{2N} + \sin^2\frac{q\pi}{2N}\right)$, $p, q = 1, \dots, N-1$, so
+The eigenvalues of $A$ are $\lambda_{pq} = \frac{4}{h^2}\left(\sin^2\frac{p\pi}{2N} + \sin^2\frac{q\pi}{2N}\right)$, for $p, q = 1, \dots, N-1$, so
 \[
   \kappa = \frac{\lambda_{\max}}{\lambda_{\min}} = \cot^2\!\left(\frac{\pi}{2N}\right) \approx \frac{4N^2}{\pi^2}.
 \]
@@ -84,66 +84,134 @@ so asymptotically each iteration multiplies the error (and residual) by $\rho$, 
 which is the in-class estimate $k_{\max} \approx d\kappa$ up to a constant close to one.
 
 \subsection*{Results}
-RESULTS-Q1
+\Cref{fig:kappa} and \cref{tab:kappa} show the iteration counts for $N = 8$ to $256$ and $d = 2, 4, 6, 8$.
+For fixed $d$, $k$ grows like $N^2$, i.e.\ like $\kappa$ (\cref{fig:k-vs-N}, slope 2 on the log-log axes).
+Plotting $k/\kappa$ against $d$ (\cref{fig:k-vs-d}) gives parallel straight lines of slope $\frac{\ln 10}{2}$:
+each additional digit costs $(k_8 - k_6)/(2\kappa) = 1.151$ iterations per unit of $\kappa$ for every $N \ge 32$ (1.147 and 1.154 at $N = 8, 16$),
+exactly the asymptotic rate $-\ln 10/\ln\rho$ derived above.
 
-\begin{figure}[htbp]
-\centering
-\begin{subfigure}{0.49\linewidth}
-\centering
-\begin{tikzpicture}
-\begin{loglogaxis}[
-  width=\linewidth, height=6.2cm,
-  xlabel={$N$}, ylabel={iterations $k$},
-  log basis x=2, xtick={8,16,32,64,128,256}, xticklabels={8,16,32,64,128,256},
-  legend pos=north west, legend style={font=\scriptsize},
-  cycle list name=hwcolors, grid=major, grid style={gray!20},
-]
-\pgfplotsinvokeforeach{2,4,6,8}{
-  \addplot+[thick, discard if not={d}{#1}] table[x=N, y=k, col sep=comma] {\kappacsv};
-  \addlegendentry{$d = #1$}
-}
-\addplot[red, dashed, forget plot, discard if not={d}{2}]
-  table[x=N, y expr={1.1513*\thisrow{d}*\thisrow{kappa}}, col sep=comma] {\kappacsv};
-\addplot[blue, dashed, forget plot, discard if not={d}{4}]
-  table[x=N, y expr={1.1513*\thisrow{d}*\thisrow{kappa}}, col sep=comma] {\kappacsv};
-\addplot[teal, dashed, forget plot, discard if not={d}{6}]
-  table[x=N, y expr={1.1513*\thisrow{d}*\thisrow{kappa}}, col sep=comma] {\kappacsv};
-\addplot[orange, dashed, forget plot, discard if not={d}{8}]
-  table[x=N, y expr={1.1513*\thisrow{d}*\thisrow{kappa}}, col sep=comma] {\kappacsv};
-\end{loglogaxis}
-\end{tikzpicture}
-\caption{Iterations against $N$; dashed: $\frac{\ln 10}{2}d\kappa$.}
-\label{fig:k-vs-N}
-\end{subfigure}
-\hfill
-\begin{subfigure}{0.49\linewidth}
-\centering
-\begin{tikzpicture}
-\begin{axis}[
-  width=\linewidth, height=6.2cm,
-  xlabel={digits $d$}, ylabel={$k/\kappa$},
-  xtick={2,4,6,8}, legend pos=north west, legend style={font=\scriptsize},
-  cycle list name=hwcolors, grid=major, grid style={gray!20},
-]
-\pgfplotsinvokeforeach{8,16,32,64,128,256}{
-  \addplot+[thick, discard if not={N}{#1}]
-    table[x=d, y expr={\thisrow{k}/\thisrow{kappa}}, col sep=comma] {\kappacsv};
-  \addlegendentry{$N = #1$}
-}
-\addplot[black, dashed, domain=2:8] {1.1513*x};
-\addlegendentry{$\frac{\ln 10}{2}d$}
-\end{axis}
-\end{tikzpicture}
-\caption{Iterations per unit of $\kappa$ against $d$.}
-\label{fig:k-vs-d}
-\end{subfigure}
-\caption{Jacobi iterations to reduce the relative residual by $10^{-d}$.
-$N \le 64$: dense \texttt{SerialJacobi}; $N = 128, 256$: \cref{alg:mpi} on one rank (dense $A$ would need 2\,GB and more), which gives the same iterates.}
-\label{fig:kappa}
+The lines are shifted, however: the data fit $k \approx \frac{\ln 10}{2}\kappa\,(d - d_0)$, where the offset $d_0$ grows by $0.45$ per doubling of $N$,
+$d_0 \approx 1.5\log_{10}N - 0.75$ (\cref{tab:kappa}).
+The first $d_0$ digits are almost free; at $N = 256$, two digits take only 394 iterations although $\kappa \approx 2.7\times10^4$.
+A scaling argument explains this.
+With $x^0 = 0$ the reference residual is $r^0 = b$, which is nonzero only in the $4M$ rows next to the boundary, with entries $u_b/h^2$, so $\|b\|_2 \sim N^{2.5}$.
+These components are rough, and Jacobi damps them within a few iterations.
+What remains is governed by the slowest mode, whose residual is $\lambda_{\min}$ times the smooth part of $x^*$, i.e.\ $\sim N$ ($x^*$ has $N^2$ entries of size $O(1)$).
+Measured against $\|b\|$, the slow phase therefore starts about $N^{1.5}$ lower, i.e.\ $1.5\log_{10}N$ digits down, which is the observed $d_0$.
+
+So the estimate $k_{\max} \approx d\kappa$ captures the cost correctly: the iteration count is proportional to $\kappa$, and every digit costs $\frac{\ln 10}{2}\kappa \approx 1.15\,\kappa$.
+With the residual measured relative to $\|b\|$, $\frac{\ln 10}{2}d\kappa$ is an upper bound that is approached when $d \gg d_0$:
+at $d = 8$ the ratio $k/(d\kappa)$ falls from $1.06$ at $N = 8$ to $0.74$ at $N = 256$.
+
+\begin{table}[htbp]
+  \centering
+  \caption{Iterations $k$ to reduce the relative residual by $10^{-d}$, the cost per digit, and the offset $d_0 = d - k/(\frac{\ln 10}{2}\kappa)$ at $d = 8$.}
+  \label{tab:kappa}
+  \begin{tabular}{rrrrrrcc}
+    \toprule
+    $N$ & $\kappa$ & $k\,(d=2)$ & $k\,(d=4)$ & $k\,(d=6)$ & $k\,(d=8)$ & $(k_8 - k_6)/(2\kappa)$ & $d_0$ \\
+    \midrule
+    8   & 25.3     & 41         & 99         & 157        & 215        & 1.147                   & 0.61  \\
+    16  & 103.1    & 111        & 348        & 585        & 823        & 1.154                   & 1.07  \\
+    32  & 414.3    & 235        & 1,182      & 2,136      & 3,090      & 1.151                   & 1.52  \\
+    64  & 1,659.4  & 334        & 3,874      & 7,695      & 11,516     & 1.151                   & 1.97  \\
+    128 & 6,639.5  & 380        & 12,059     & 27,347     & 42,635     & 1.151                   & 2.42  \\
+    256 & 26,560.1 & 394        & 34,462     & 95,613     & 156,769    & 1.151                   & 2.87  \\
+    \bottomrule
+  \end{tabular}
+\end{table}
+
+\begin{figure}[!t]
+  \centering
+  \begin{subfigure}{0.49\linewidth}
+    \centering
+    \begin{tikzpicture}
+      \begin{loglogaxis}[
+          width=\linewidth, height=6.2cm,
+          xlabel={$N$}, ylabel={iterations $k$},
+          log basis x=2, xtick={8,16,32,64,128,256}, xticklabels={8,16,32,64,128,256},
+          legend pos=north west, legend style={font=\scriptsize},
+          cycle list name=hwcolors, grid=major, grid style={gray!20},
+        ]
+        \pgfplotsinvokeforeach{2,4,6,8}{
+          \addplot+[thick, discard if not={d}{#1}] table[x=N, y=k, col sep=comma] {\kappacsv};
+          \addlegendentry{$d = #1$}
+        }
+        \addplot[red, dashed, forget plot, discard if not={d}{2}]
+        table[x=N, y expr={1.1513*\thisrow{d}*\thisrow{kappa}}, col sep=comma] {\kappacsv};
+        \addplot[blue, dashed, forget plot, discard if not={d}{4}]
+        table[x=N, y expr={1.1513*\thisrow{d}*\thisrow{kappa}}, col sep=comma] {\kappacsv};
+        \addplot[teal, dashed, forget plot, discard if not={d}{6}]
+        table[x=N, y expr={1.1513*\thisrow{d}*\thisrow{kappa}}, col sep=comma] {\kappacsv};
+        \addplot[orange, dashed, forget plot, discard if not={d}{8}]
+        table[x=N, y expr={1.1513*\thisrow{d}*\thisrow{kappa}}, col sep=comma] {\kappacsv};
+      \end{loglogaxis}
+    \end{tikzpicture}
+    \caption{Iterations against $N$; dashed: $\frac{\ln 10}{2}d\kappa$.}
+    \label{fig:k-vs-N}
+  \end{subfigure}
+  \hfill
+  \begin{subfigure}{0.49\linewidth}
+    \centering
+    \begin{tikzpicture}
+      \begin{axis}[
+          width=\linewidth, height=6.2cm,
+          xlabel={digits $d$}, ylabel={$k/\kappa$},
+          xtick={2,4,6,8}, ymin=0, ymax=13, legend pos=north west, legend columns=2, legend style={font=\scriptsize},
+          cycle list name=hwcolors, grid=major, grid style={gray!20},
+        ]
+        \pgfplotsinvokeforeach{8,16,32,64,128,256}{
+          \addplot+[thick, discard if not={N}{#1}]
+          table[x=d, y expr={\thisrow{k}/\thisrow{kappa}}, col sep=comma] {\kappacsv};
+          \addlegendentry{$N = #1$}
+        }
+        \addplot[black, dashed, domain=2:8] {1.1513*x};
+        \addlegendentry{$\frac{\ln 10}{2}d$}
+      \end{axis}
+    \end{tikzpicture}
+    \caption{Iterations per unit of $\kappa$ against $d$.}
+    \label{fig:k-vs-d}
+  \end{subfigure}
+  \caption{Jacobi iterations to reduce the relative residual by $10^{-d}$.
+    $N \le 64$: dense \texttt{SerialJacobi}; $N = 128, 256$: \cref{alg:mpi} on one rank (dense $A$ would need 2\,GB and more), which gives the same iterates.}
+  \label{fig:kappa}
 \end{figure}
 
 \subsection*{How accurate is the solver?}
-ACCURACY-Q1
+The residual is what the solver can monitor, but it is not the error.
+We measure accuracy against $x^*$, the exact solution of $Au = b$, approximated by a matrix-free run to a relative residual of $10^{-12}$ (four digits beyond our tightest test),
+and report the relative solver error $\|x^k - x^*\|_2/\|x^*\|_2$.
+Separately, the discretization error $\|x^* - u_e\|_\infty$ over the interior nodes measures how well the finite-difference solution approximates the PDE (\cref{tab:accuracy}).
+
+\begin{table}[!t]
+  \centering
+  \caption{Discretization error of the finite-difference solution, and relative solver error after $d$ digits.}
+  \label{tab:accuracy}
+  \begin{tabular}{rcccc}
+    \toprule
+    $N$ & $\|x^* - u_e\|_\infty$ & ratio to $N/2$ & solver error, $d = 4$ & solver error, $d = 8$ \\
+    \midrule
+    8   & $1.03\times10^{-3}$    & ---            & $3.0\times10^{-4}$    & $3.1\times10^{-8}$    \\
+    16  & $2.61\times10^{-4}$    & 3.94           & $8.3\times10^{-4}$    & $8.3\times10^{-8}$    \\
+    32  & $6.56\times10^{-5}$    & 3.98           & $2.3\times10^{-3}$    & $2.3\times10^{-7}$    \\
+    64  & $1.64\times10^{-5}$    & 3.99           & $6.3\times10^{-3}$    & $6.3\times10^{-7}$    \\
+    128 & $4.11\times10^{-6}$    & 4.00           & $1.8\times10^{-2}$    & $1.8\times10^{-6}$    \\
+    256 & $1.03\times10^{-6}$    & 4.00           & $4.9\times10^{-2}$    & $4.9\times10^{-6}$    \\
+    \bottomrule
+  \end{tabular}
+\end{table}
+
+The discretization error falls by a factor of 4 per doubling of $N$, the expected $O(h^2)$, which also confirms the boundary handling.
+The solver error is about the tolerance times a factor that grows from 3 at $N = 8$ to 490 at $N = 256$ ($d = 8$), i.e.\ by $2^{1.5}$ per doubling.
+This is the same effect as $d_0$: the error that remains lies in the slowest mode, for which
+$\|e\|/\|x^*\| \approx (\|r\|/\|b\|)\cdot\|b\|/(\lambda_{\min}\|x^*\|) \sim 10^{-d}N^{1.5}$,
+well inside the worst case $\|e\|/\|x^*\| \le \kappa\,\|r\|/\|b\|$.
+At $d = 2$ the error is $0.03$--$0.84$: a small relative residual does not mean a small error.
+
+In practice the solver error only needs to fall below the discretization error.
+At $N = 32$, $d = 6$ is enough ($2.3\times10^{-5}$ against $6.6\times10^{-5}$), but at $N = 256$ even $d = 8$ leaves $4.9\times10^{-6}$ against $1.0\times10^{-6}$.
+Since the discretization error scales like $N^{-2}$ and the solver error like $10^{-d}N^{1.5}$, the tolerance has to shrink like $N^{-3.5}$,
+so the cost of a solution accurate to $O(h^2)$ grows faster than $\kappa$ alone.
 
 \FloatBarrier
 \section*{Question 2: Distributed-Memory Jacobi}
@@ -162,51 +230,51 @@ any other ghost line holds a copy of the neighboring rank's outermost owned line
 The update loop is then identical on every rank and needs no special cases (\cref{alg:mpi}).
 
 \begin{figure}[htbp]
-\centering
-\begin{tikzpicture}[scale=0.62]
-  % 8 x 8 interior points split into 2 x 2 blocks of 4 x 4, with the boundary ring
-  \foreach \x in {0,...,9} \foreach \y in {0,...,9} {
-    \pgfmathtruncatemacro{\edge}{(\x==0)||(\x==9)||(\y==0)||(\y==9)}
-    \ifnum\edge=1 \fill[gray!60] (\x,\y) circle (0.12); \else \fill[black] (\x,\y) circle (0.12); \fi
-  }
-  \draw[thick, blue] (0.5,0.5) rectangle (4.5,4.5);
-  \draw[thick, blue] (4.5,0.5) rectangle (8.5,4.5);
-  \draw[thick, blue] (0.5,4.5) rectangle (4.5,8.5);
-  \draw[thick, blue] (4.5,4.5) rectangle (8.5,8.5);
-  \node[blue] at (2.5,-0.7) {rank $(0,0)$};
-  \node[blue] at (6.5,-0.7) {rank $(1,0)$};
-  % ghost layer of rank (0,0): its owned points are 1..4, ghosts at 0 and 5
-  \draw[thick, red, dashed, rounded corners] (-0.35,-0.35) rectangle (5.35,5.35);
-  \foreach \t in {1,...,4} {
-    \draw[red, thick] (5,\t) circle (0.22);
-    \draw[red, thick] (\t,5) circle (0.22);
-  }
-\end{tikzpicture}
-\caption{2D block decomposition of the interior points ($N = 9$, $P = 4$).
-Each rank stores its block (black) and a ghost layer (dashed): boundary values on the domain edge (gray),
-and copies of the neighbors' outermost lines elsewhere (red circles).}
-\label{fig:ghosts}
+  \centering
+  \begin{tikzpicture}[scale=0.62]
+    % 8 x 8 interior points split into 2 x 2 blocks of 4 x 4, with the boundary ring
+    \foreach \x in {0,...,9} \foreach \y in {0,...,9} {
+        \pgfmathtruncatemacro{\edge}{(\x==0)||(\x==9)||(\y==0)||(\y==9)}
+        \ifnum\edge=1 \fill[gray!60] (\x,\y) circle (0.12); \else \fill[black] (\x,\y) circle (0.12); \fi
+      }
+    \draw[thick, blue] (0.5,0.5) rectangle (4.5,4.5);
+    \draw[thick, blue] (4.5,0.5) rectangle (8.5,4.5);
+    \draw[thick, blue] (0.5,4.5) rectangle (4.5,8.5);
+    \draw[thick, blue] (4.5,4.5) rectangle (8.5,8.5);
+    \node[blue] at (2.5,-0.7) {rank $(0,0)$};
+    \node[blue] at (6.5,-0.7) {rank $(1,0)$};
+    % ghost layer of rank (0,0): its owned points are 1..4, ghosts at 0 and 5
+    \draw[thick, red, dashed, rounded corners] (-0.35,-0.35) rectangle (5.35,5.35);
+    \foreach \t in {1,...,4} {
+        \draw[red, thick] (5,\t) circle (0.22);
+        \draw[red, thick] (\t,5) circle (0.22);
+      }
+  \end{tikzpicture}
+  \caption{2D block decomposition of the interior points ($N = 9$, $P = 4$).
+    Each rank stores its block (black) and a ghost layer (dashed): boundary values on the domain edge (gray),
+    and copies of the neighbors' outermost lines elsewhere (red circles).}
+  \label{fig:ghosts}
 \end{figure}
 
 \begin{algorithm}[htbp]
-\caption{Matrix-free parallel Jacobi, as run by every rank (\texttt{MPIJacobiMatrixFree})}
-\label{alg:mpi}
-\begin{algorithmic}[1]
-\State Find my block $(p_x, p_y)$ in the $P_x \times P_y$ grid and my four neighbors (\texttt{MPI\_PROC\_NULL} at the domain edge)
-\State Own $m_x \times m_y$ points, starting after global indices $(i_s, j_s)$; allocate $u, u'$ of size $(m_x+2)(m_y+2)$, set to $0$
-\State Fill the ghost lines on the domain edge with $u_b$ evaluated at global coordinates
-\For{$k = 0, 1, 2, \dots$}
-  \State Exchange ghost lines with the four neighbors (four \texttt{MPI\_Sendrecv} shifts)
-  \State $s \gets 0$
-  \For{each owned point $(i,j)$}
+  \caption{Matrix-free parallel Jacobi, as run by every rank (\texttt{MPIJacobiMatrixFree})}
+  \label{alg:mpi}
+  \begin{algorithmic}[1]
+    \State Find my block $(p_x, p_y)$ in the $P_x \times P_y$ grid and my four neighbors (\texttt{MPI\_PROC\_NULL} at the domain edge)
+    \State Own $m_x \times m_y$ points, starting after global indices $(i_s, j_s)$; allocate $u, u'$ of size $(m_x+2)(m_y+2)$, set to $0$
+    \State Fill the ghost lines on the domain edge with $u_b$ evaluated at global coordinates
+    \For{$k = 0, 1, 2, \dots$}
+    \State Exchange ghost lines with the four neighbors (four \texttt{MPI\_Sendrecv} shifts)
+    \State $s \gets 0$
+    \For{each owned point $(i,j)$}
     \State $u'_{ij} \gets \frac14(u_{i-1,j} + u_{i+1,j} + u_{i,j-1} + u_{i,j+1})$
     \State $s \gets s + \left(\frac{4}{h^2}(u'_{ij} - u_{ij})\right)^2$
-  \EndFor
-  \State $\|r\|_2 \gets \sqrt{\textstyle\sum_{\text{ranks}} s}$ \Comment{\texttt{MPI\_Allreduce}}
-  \State swap $u \leftrightarrow u'$
-  \State \textbf{if} $\|r\|_2 \le \mathrm{tol}\cdot\|r^0\|_2$ \textbf{then stop}
-\EndFor
-\end{algorithmic}
+    \EndFor
+    \State $\|r\|_2 \gets \sqrt{\textstyle\sum_{\text{ranks}} s}$ \Comment{\texttt{MPI\_Allreduce}}
+    \State swap $u \leftrightarrow u'$
+    \State \textbf{if} $\|r\|_2 \le \mathrm{tol}\cdot\|r^0\|_2$ \textbf{then stop}
+    \EndFor
+  \end{algorithmic}
 \end{algorithm}
 
 Per iteration a rank does $8\,n/P$ flops (4 for the update, 4 for the residual) on $n/P$ points,
@@ -233,49 +301,92 @@ Timers bracket the iteration loop only (setup and the final gather of the soluti
 and separately accumulate the ghost exchange and the residual \texttt{MPI\_Allreduce}; each is the maximum over ranks.
 The cluster job is \texttt{scaling.sh} (two exclusive nodes, 8 ranks per node), and \texttt{efficiency.py} turns its CSV into the efficiency table.
 
-RESULTS-Q2
+\Cref{fig:scaling} and \cref{tab:scaling} show the results.
+Efficiency rises from 1\% at $n/P = 64$ to $0.95$ at $n/P \approx 10^6$.
+Interpolating in $\log(n/P)$ between $n/P = 16\,384$ ($E = 0.70$) and $65\,536$ ($E = 0.82$) gives
+\[
+  n_{0.8} \approx 5\times10^4 \text{ points per rank},
+\]
+i.e.\ $N \approx 900$ for $P = 16$.
+The highest performance is 42.6\,GFLOPS ($P = 16$, $N = 4096$, a speedup of 15.1).
+A single rank runs at about 2.8\,GFLOPS independently of $N$, about $0.35\times10^9$ point updates per second: the update is memory bound, streaming $u$ and $u'$ through every iteration.
+
+For small $N$ the time per iteration at $P = 16$ levels off at about $16\,\mu$s, whatever the size: this is pure communication latency.
+The ghost exchange (four \texttt{MPI\_Sendrecv}, some of them between nodes) takes about $8\,\mu$s and the \texttt{MPI\_Allreduce} about $13\,\mu$s.
+Both timers include waiting for slower partners and each is a maximum over ranks, so the two overlap, and their fractions in \cref{fig:breakdown} can add up to more than one.
+The \texttt{MPI\_Allreduce} is the larger share at every $N$; at $n/P = 10^6$ both are below 3\%.
+
+A latency-only model makes this concrete.
+With $t_c \approx 2.85$\,ns per point (from $P = 1$) and a fixed overhead $t_o \approx 16\,\mu$s per iteration,
+$E = t_c\,(n/P)/(t_c\,(n/P) + t_o)$ predicts $n_{0.8} = 4t_o/t_c \approx 2\times10^4$.
+The measured value is about 2.5 times larger because the time per point itself goes up at $P = 16$:
+3.0--3.5\,ns for $N \ge 1024$, 6--22\% above $P = 1$.
+Eight ranks share each node's memory bandwidth, the caveat noted in the assignment, and the uneven slowdown appears as waiting:
+the \texttt{MPI\_Allreduce} grows to 40--94\,$\mu$s per iteration at these sizes.
+Above $n/P \approx 10^5$, then, contention for node resources rather than message passing is what keeps the efficiency below one.
+
+\begin{table}[htbp]
+  \centering
+  \caption{Fixed-iteration timings on the campus cluster ($P = 16$: two nodes, 8 ranks each; best of three runs).}
+  \label{tab:scaling}
+  \pgfplotstabletypeset[
+    col sep=comma,
+    columns={N,n_per_P,iters,t1,tp,efficiency,gflops_p},
+    columns/N/.style={column name=$N$, int detect, 1000 sep={}},
+    columns/n_per_P/.style={column name=$n/P$, fixed, precision=0, 1000 sep={\,}},
+    columns/iters/.style={column name=iterations, int detect, 1000 sep={\,}},
+    columns/t1/.style={column name=$T_1$ (s), fixed, fixed zerofill, precision=3},
+    columns/tp/.style={column name=$T_{16}$ (s), fixed, fixed zerofill, precision=3},
+    columns/efficiency/.style={column name=$E$, fixed, fixed zerofill, precision=3},
+    columns/gflops_p/.style={column name={GFLOPS, $P = 16$}, fixed, fixed zerofill, precision=1},
+    every head row/.style={before row=\toprule, after row=\midrule},
+    every last row/.style={after row=\bottomrule},
+  ]{\effcsv}
+\end{table}
 
 \begin{figure}[htbp]
-\centering
-\begin{subfigure}{0.49\linewidth}
-\centering
-\begin{tikzpicture}
-\begin{semilogxaxis}[
-  width=\linewidth, height=6.2cm,
-  xlabel={$n/P$}, ylabel={efficiency $T_1/(P\,T_P)$},
-  ymin=0, ymax=1.3, grid=major, grid style={gray!20},
-  legend pos=north west, legend style={font=\scriptsize},
-]
-\addplot[blue, thick, mark=square*] table[x=n_per_P, y=efficiency, col sep=comma] {\effcsv};
-\addlegendentry{$P = 16$}
-\addplot[red, dashed, domain=10:1e7] {0.8};
-\addlegendentry{$E = 0.8$}
-\end{semilogxaxis}
-\end{tikzpicture}
-\caption{Parallel efficiency.}
-\label{fig:efficiency}
-\end{subfigure}
-\hfill
-\begin{subfigure}{0.49\linewidth}
-\centering
-\begin{tikzpicture}
-\begin{semilogxaxis}[
-  width=\linewidth, height=6.2cm,
-  xlabel={$n/P$}, ylabel={fraction of $T_{16}$},
-  ymin=0, ymax=1, grid=major, grid style={gray!20},
-  legend pos=north east, legend style={font=\scriptsize},
-]
-\addplot[teal, thick, mark=triangle*] table[x=n_per_P, y=exchange_frac, col sep=comma] {\effcsv};
-\addlegendentry{ghost exchange}
-\addplot[orange, thick, mark=diamond*] table[x=n_per_P, y=allreduce_frac, col sep=comma] {\effcsv};
-\addlegendentry{\texttt{MPI\_Allreduce}}
-\end{semilogxaxis}
-\end{tikzpicture}
-\caption{Where the time goes at $P = 16$.}
-\label{fig:breakdown}
-\end{subfigure}
-\caption{Fixed-iteration timings of \cref{alg:mpi}. EFFCAPTION}
-\label{fig:scaling}
+  \centering
+  \begin{subfigure}{0.49\linewidth}
+    \centering
+    \begin{tikzpicture}
+      \begin{semilogxaxis}[
+          width=\linewidth, height=6.2cm,
+          xlabel={$n/P$}, ylabel={efficiency $T_1/(P\,T_P)$},
+          ymin=0, ymax=1.3, xmin=30, xmax=3e6, grid=major, grid style={gray!20},
+          legend pos=north west, legend style={font=\scriptsize},
+        ]
+        \addplot[blue, thick, mark=square*] table[x=n_per_P, y=efficiency, col sep=comma] {\effcsv};
+        \addlegendentry{$P = 16$}
+        \addplot[red, dashed, domain=30:3e6] {0.8};
+        \addlegendentry{$E = 0.8$}
+        \addplot[gray, dotted, thick] coordinates {(51542,0) (51542,1.3)};
+        \addlegendentry{$n_{0.8} \approx 5\times10^4$}
+      \end{semilogxaxis}
+    \end{tikzpicture}
+    \caption{Parallel efficiency.}
+    \label{fig:efficiency}
+  \end{subfigure}
+  \hfill
+  \begin{subfigure}{0.49\linewidth}
+    \centering
+    \begin{tikzpicture}
+      \begin{semilogxaxis}[
+          width=\linewidth, height=6.2cm,
+          xlabel={$n/P$}, ylabel={fraction of $T_{16}$},
+          ymin=0, ymax=1, grid=major, grid style={gray!20},
+          legend pos=north east, legend style={font=\scriptsize},
+        ]
+        \addplot[teal, thick, mark=triangle*] table[x=n_per_P, y=exchange_frac, col sep=comma] {\effcsv};
+        \addlegendentry{ghost exchange}
+        \addplot[orange, thick, mark=diamond*] table[x=n_per_P, y=allreduce_frac, col sep=comma] {\effcsv};
+        \addlegendentry{\texttt{MPI\_Allreduce}}
+      \end{semilogxaxis}
+    \end{tikzpicture}
+    \caption{Where the time goes at $P = 16$.}
+    \label{fig:breakdown}
+  \end{subfigure}
+  \caption{Fixed-iteration timings of \cref{alg:mpi} on the campus cluster (two exclusive nodes, 8 ranks each, best of three runs). The overhead fractions are maxima over ranks and include waiting, so they can sum to more than one.}
+  \label{fig:scaling}
 \end{figure}
 
 \FloatBarrier
