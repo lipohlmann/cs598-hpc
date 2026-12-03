@@ -4,17 +4,31 @@
 #include <stdlib.h>
 
 #include "operator.h"
+#include "timers.h"
 
 // y += alpha * x
 static void axpy(Vector* y, const double alpha, const Vector* x) {
   for (size_t i = 0; i < y->size; i++) y->data[i] += alpha * x->data[i];
 }
 
+// z = M^{-1} r, or a copy of r without a preconditioner
+static void apply_precond(Vector* z, const Vector* r, PrecondFn precond,
+                          void* precond_ctx) {
+  if (!precond) {
+    for (size_t i = 0; i < r->size; i++) z->data[i] = r->data[i];
+    return;
+  }
+  timer_start(TIMER_PRECOND);
+  precond(z, r, precond_ctx);
+  timer_stop(TIMER_PRECOND);
+}
+
 int gmres(Vector* x, const Vector* b, const double rel_tol, const int max_iters,
-          void* ctx) {
+          void* ctx, PrecondFn precond, void* precond_ctx) {
   const size_t n = b->size;
   Vector w = create_vector(n);
   Vector r = create_vector(n);
+  Vector z = create_vector(n);  // preconditioned Krylov vector M^{-1} v_j
 
   // r0 = b - A x0, beta = ||r0||
   apply_A(&w, x, ctx);
@@ -26,6 +40,7 @@ int gmres(Vector* x, const Vector* b, const double rel_tol, const int max_iters,
   if (beta < threshold) {
     free_vector(&w);
     free_vector(&r);
+    free_vector(&z);
     return 0;
   }
 
@@ -49,8 +64,9 @@ int gmres(Vector* x, const Vector* b, const double rel_tol, const int max_iters,
     append_zero(&c);
     append_zero(&s);
 
-    // Arnoldi, modified Gram-Schmidt
-    apply_A(&w, &V[j], ctx);
+    // Arnoldi on A M^{-1}, modified Gram-Schmidt
+    apply_precond(&z, &V[j], precond, precond_ctx);
+    apply_A(&w, &z, ctx);
     for (size_t i = 0; i <= j; i++) {
       const double h_ij = global_dot(&w, &V[i], ctx);
       set_matrix_value(h_ij, i, j, &R);
@@ -89,17 +105,23 @@ int gmres(Vector* x, const Vector* b, const double rel_tol, const int max_iters,
     for (size_t i = 0; i < n; i++) V[j + 1].data[i] = w.data[i] / h_next;
   }
 
-  // back substitution R y = g (y overwrites g), then x = x0 + V y
+  // back substitution R y = g (y overwrites g), then x = x0 + M^{-1} V y.
+  // M^{-1} is linear and the same every iteration, so it is applied once to
+  // V y instead of storing M^{-1} v_j for every j.
   for (size_t i = m; i-- > 0;) {
     for (size_t k = i + 1; k < m; k++)
       g.data[i] -= matrix_value_at(i, k, &R) * g.data[k];
     g.data[i] /= matrix_value_at(i, i, &R);
   }
-  for (size_t i = 0; i < m; i++) axpy(x, g.data[i], &V[i]);
+  for (size_t i = 0; i < n; i++) w.data[i] = 0.0;
+  for (size_t i = 0; i < m; i++) axpy(&w, g.data[i], &V[i]);
+  apply_precond(&z, &w, precond, precond_ctx);
+  axpy(x, 1.0, &z);
 
   for (size_t i = 0; i <= (size_t)max_iters; i++) free_vector(&V[i]);
   free(V);
   free_vector(&w);
+  free_vector(&z);
   free_vector(&g);
   free_vector(&c);
   free_vector(&s);

@@ -1,7 +1,8 @@
 #include "timers.h"
 
 const char* const timer_names[TIMER_COUNT] = {
-    "setup", "solve", "matvec", "kronecker", "gather_scatter", "allreduce"};
+    "setup", "solve", "matvec", "kronecker", "gather_scatter", "allreduce",
+    "precond"};
 
 static double total[TIMER_COUNT];
 static double started[TIMER_COUNT];

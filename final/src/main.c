@@ -8,13 +8,19 @@
 #include "gather_scatter.h"
 #include "gauss_lobatto_legendre.h"
 #include "gmres.h"
+#include "jacobi.h"
 #include "matrix.h"
 #include "mesh.h"
 #include "mms.h"
 #include "operator.h"
 #include "rcb.h"
+#include "schwarz.h"
 #include "timers.h"
 #include "vtk.h"
+
+typedef enum { PRECOND_NONE, PRECOND_JACOBI, PRECOND_SCHWARZ } PrecondType;
+
+static const char* const precond_names[] = {"none", "jacobi", "schwarz"};
 
 typedef struct {
   double Lx, Ly, Lz;        // domain lengths
@@ -22,6 +28,7 @@ typedef struct {
   int n_nodes_per_element;  // GLL points per direction (>= 2)
   double cg_rel_tol;        // CG stops at ||r|| / ||b|| < cg_rel_tol
   int cg_max_iters;         // CG iteration cap
+  PrecondType precond;      // GMRES (right) preconditioner
   const char* csv_path;     // results file (NULL = none)
   const char* label;        // run label written to the CSV
   const char* vtk_prefix;   // VTK output prefix (NULL = none)
@@ -37,6 +44,8 @@ static void print_usage(const char* prog) {
           "  --length L       domain length in all directions\n"
           "  --tol T          CG relative residual tolerance (> 0)\n"
           "  --max-iters N    CG iteration cap (>= 1)\n"
+          "  --precond P      GMRES preconditioner: none, jacobi or\n"
+          "                   schwarz (default: none)\n"
           "  --csv FILE       write a one-row CSV with results and timings\n"
           "  --label STR      label stored in the CSV\n"
           "  --vtk PREFIX     write PREFIX_<rank>.vtu and PREFIX.pvtu\n"
@@ -69,9 +78,19 @@ static int parse_positive_double(const char* text, double* out) {
   return 0;
 }
 
+static int parse_precond(const char* text, PrecondType* out) {
+  for (int i = 0; i < 3; i++)
+    if (strcmp(text, precond_names[i]) == 0) {
+      *out = (PrecondType)i;
+      return 0;
+    }
+  return 1;
+}
+
 // Returns 0 on success, 1 on a parse error, 2 if --help was requested.
 static int parse_args(int argc, char* argv[], Params* p) {
-  enum { OPT_NX = 256, OPT_NY, OPT_NZ, OPT_LX, OPT_LY, OPT_LZ, OPT_MAX_ITERS };
+  enum { OPT_NX = 256, OPT_NY, OPT_NZ, OPT_LX, OPT_LY, OPT_LZ, OPT_MAX_ITERS,
+         OPT_PRECOND };
   static const struct option options[] = {
       {"nelem", required_argument, 0, 'e'},
       {"nx", required_argument, 0, OPT_NX},
@@ -84,6 +103,7 @@ static int parse_args(int argc, char* argv[], Params* p) {
       {"length", required_argument, 0, 'L'},
       {"tol", required_argument, 0, 't'},
       {"max-iters", required_argument, 0, OPT_MAX_ITERS},
+      {"precond", required_argument, 0, OPT_PRECOND},
       {"csv", required_argument, 0, 'c'},
       {"label", required_argument, 0, 'l'},
       {"vtk", required_argument, 0, 'v'},
@@ -130,6 +150,9 @@ static int parse_args(int argc, char* argv[], Params* p) {
       case OPT_MAX_ITERS:
         bad = parse_int(optarg, 1, &p->cg_max_iters);
         break;
+      case OPT_PRECOND:
+        bad = parse_precond(optarg, &p->precond);
+        break;
       case 'c':
         p->csv_path = optarg;
         break;
@@ -163,17 +186,18 @@ static void write_csv(const char* path, const Params* p, int world_size,
       (p->nx * m + 1) * (p->ny * m + 1) * (p->nz * m + 1);
 
   fprintf(f,
-          "label,ranks,nx,ny,nz,npts,dofs,lx,ly,lz,tol,iters,l2_error,"
+          "label,precond,ranks,nx,ny,nz,npts,dofs,lx,ly,lz,tol,iters,l2_error,"
           "linf_error");
   for (int t = 0; t < TIMER_COUNT; t++)
     fprintf(f, ",t_%s_max,t_%s_avg,t_%s_min,n_%s", timer_names[t],
             timer_names[t], timer_names[t], timer_names[t]);
   fprintf(f, ",t_solve_per_iter\n");
 
-  fprintf(f, "%s,%d,%zu,%zu,%zu,%d,%llu,%.17g,%.17g,%.17g,%.3e,%d,%.17g,%.17g",
-          p->label, world_size, p->nx, p->ny, p->nz, p->n_nodes_per_element,
-          dofs, p->Lx, p->Ly, p->Lz, p->cg_rel_tol, iters, l2_error,
-          linf_error);
+  fprintf(f,
+          "%s,%s,%d,%zu,%zu,%zu,%d,%llu,%.17g,%.17g,%.17g,%.3e,%d,%.17g,%.17g",
+          p->label, precond_names[p->precond], world_size, p->nx, p->ny, p->nz,
+          p->n_nodes_per_element, dofs, p->Lx, p->Ly, p->Lz, p->cg_rel_tol,
+          iters, l2_error, linf_error);
   for (int t = 0; t < TIMER_COUNT; t++)
     fprintf(f, ",%.9e,%.9e,%.9e,%ld", timers[t].max, timers[t].avg,
             timers[t].min, timers[t].calls);
@@ -195,6 +219,7 @@ int main(int argc, char* argv[]) {
                    .n_nodes_per_element = 12,
                    .cg_rel_tol = 1e-12,
                    .cg_max_iters = 1000,
+                   .precond = PRECOND_NONE,
                    .csv_path = NULL,
                    .label = "run",
                    .vtk_prefix = NULL};
@@ -299,10 +324,28 @@ int main(int argc, char* argv[]) {
 
   // only time the solve: clear what setup and the RHS accumulated
   for (int t = TIMER_SOLVE; t < TIMER_COUNT; t++) timer_reset((TimerId)t);
+  // the preconditioner is built inside the timed solve: its setup is part of
+  // the cost of using it
   MPI_Barrier(MPI_COMM_WORLD);
   timer_start(TIMER_SOLVE);
-  int iters = gmres(&u, &b, params.cg_rel_tol, params.cg_max_iters, &operator);
+  JacobiPrecond jacobi = {0};
+  SchwarzPrecond schwarz = {0};
+  PrecondFn precond = NULL;
+  void* precond_ctx = NULL;
+  if (params.precond == PRECOND_JACOBI) {
+    jacobi = create_jacobi(&operator);
+    precond = apply_jacobi;
+    precond_ctx = &jacobi;
+  } else if (params.precond == PRECOND_SCHWARZ) {
+    schwarz = create_schwarz(&operator, &mesh);
+    precond = apply_schwarz;
+    precond_ctx = &schwarz;
+  }
+  int iters = gmres(&u, &b, params.cg_rel_tol, params.cg_max_iters, &operator,
+                    precond, precond_ctx);
   timer_stop(TIMER_SOLVE);
+  if (params.precond == PRECOND_JACOBI) free_jacobi(&jacobi);
+  if (params.precond == PRECOND_SCHWARZ) free_schwarz(&schwarz);
 
   double l2_error, linf_error;
   mms_error_norms(&operator, & u, &u_exact, &l2_error, &linf_error);
@@ -312,15 +355,18 @@ int main(int argc, char* argv[]) {
 
   if (world_rank == 0) {
     printf(
-        "ranks %d | GMRES iterations %d%s | L2 error %.6e | L_inf error %.6e\n",
-        world_size, iters, iters < 0 ? " (NOT CONVERGED)" : "", l2_error,
-        linf_error);
+        "ranks %d | precond %s | GMRES iterations %d%s | L2 error %.6e |"
+        " L_inf error %.6e\n",
+        world_size, precond_names[params.precond], iters,
+        iters < 0 ? " (NOT CONVERGED)" : "", l2_error, linf_error);
     printf(
         "time [s, max over ranks]: setup %.4e | solve %.4e | matvec %.4e |"
-        " kronecker %.4e | gather-scatter %.4e | allreduce %.4e\n",
+        " kronecker %.4e | gather-scatter %.4e | allreduce %.4e |"
+        " precond %.4e\n",
         timers[TIMER_SETUP].max, timers[TIMER_SOLVE].max,
         timers[TIMER_MATVEC].max, timers[TIMER_KRONECKER].max,
-        timers[TIMER_GATHER_SCATTER].max, timers[TIMER_ALLREDUCE].max);
+        timers[TIMER_GATHER_SCATTER].max, timers[TIMER_ALLREDUCE].max,
+        timers[TIMER_PRECOND].max);
     if (params.csv_path)
       write_csv(params.csv_path, &params, world_size, iters, l2_error,
                 linf_error, timers);
