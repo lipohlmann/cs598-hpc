@@ -5,7 +5,7 @@
 # so the element size h is the same in every run and every rank does the same
 # local work. Efficiency E(P) = T(1) / T(P).
 #
-# The unpreconditioned CG iteration count grows with the problem size, so
+# The unpreconditioned GMRES iteration count grows with the problem size, so
 # compare the time per iteration as well as the total time (analyze.py
 # reports both). MAX_ITERS fixes the iteration count to compare equal work.
 #
@@ -13,9 +13,11 @@
 #   NPTS       GLL points per element          (default: 12)
 #   RANKS      list of rank counts, powers of 2 (default: up to MAX_RANKS)
 #   MAX_RANKS  largest rank count              (default: 256)
-#   MAX_ITERS  CG iteration cap                (default: 200)
-#   TOL        CG relative residual tolerance  (default: 1e-10)
-# plus the settings in common.sh (REPS repetitions per rank count).
+#   MAX_ITERS  GMRES iteration cap             (default: 200)
+#   TOL        GMRES relative residual tolerance (default: 1e-10)
+#   STUDY      results subdirectory            (default: weak_scaling)
+# plus the settings in common.sh (REPS repetitions per rank count, PRECOND
+# the preconditioner).
 source "$(dirname "$0")/common.sh"
 
 BLOCK=${BLOCK:-8}
@@ -24,6 +26,7 @@ MAX_RANKS=${MAX_RANKS:-256}
 RANKS=${RANKS:-$(powers_of_two_up_to "$MAX_RANKS")}
 MAX_ITERS=${MAX_ITERS:-200}
 TOL=${TOL:-1e-10}
+STUDY=${STUDY:-weak_scaling}
 
 for p in $RANKS; do
   # k = log2(p); fails for non powers of two
@@ -38,7 +41,7 @@ for p in $RANKS; do
   lx=$((1 << ax)) ly=$((1 << ay)) lz=$((1 << az))  # = n / BLOCK
 
   for rep in $(seq 1 "$REPS"); do
-    submit_run weak_scaling "$(printf 'ranks%05d_rep%d' "$p" "$rep")" "$p" \
+    submit_run "$STUDY" "$(printf 'ranks%05d_rep%d' "$p" "$rep")" "$p" \
       --nx "$nx" --ny "$ny" --nz "$nz" --lx "$lx" --ly "$ly" --lz "$lz" \
       --npts "$NPTS" --max-iters "$MAX_ITERS" --tol "$TOL"
   done

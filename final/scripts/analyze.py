@@ -4,9 +4,16 @@
 Usage:
     python scripts/analyze.py [RESULTS_DIR]      (default: ./results)
 
-Reads RESULTS_DIR/<study>/*.csv (one row per run, written by `midterm --csv`)
+Reads RESULTS_DIR/<study>/*.csv (one row per run, written by `final --csv`)
 and writes figures to RESULTS_DIR/figures and tables (Markdown and CSV) to
-RESULTS_DIR/tables. Studies that have no results are skipped.
+RESULTS_DIR/tables. Studies that have no results are skipped; so are runs
+still missing (the scripts can be re-run while jobs are queued).
+
+Studies: p_convergence, h_convergence, strong_scaling, weak_scaling (the
+unpreconditioned solver), strong_scaling_<precond> and weak_scaling_<precond>
+(the same with a preconditioner; also compared against the unpreconditioned
+study in strong_scaling_precond.png / weak_scaling_precond.png), and
+precond_h / precond_p (the preconditioner comparison, run_precond_comparison.sh).
 
 Requires pandas and matplotlib.
 
@@ -17,14 +24,28 @@ Definitions
 * Strong scaling, baseline = smallest rank count P0 with time T0:
       speedup S(P) = P0 * T0 / T(P),   efficiency E(P) = S(P) / P.
 * Weak scaling: E(P) = T0 / T(P), computed for the total solve time and for
-  the time per CG iteration (the unpreconditioned CG iteration count grows
-  with the problem size, so the per-iteration efficiency isolates the parallel
-  overhead).
+  the time per GMRES iteration (the GMRES iteration count grows with the
+  problem size, so the per-iteration efficiency isolates the parallel
+  overhead). Time per iteration = solve time / matvecs (one per iteration
+  plus the initial residual).
+* GMRES runs that stopped at the iteration cap have iters = -1 in the CSV;
+  the tables show the iterations done and a `converged` column.
 * Time breakdown of the solve: Kronecker products, gather-scatter (gslib),
-  Allreduce, the rest of the matvec (mask, loop overhead) and the rest of CG
-  (vector updates, local dot products). The "rest" columns are differences of
-  maxima over ranks, clipped at zero.
+  Allreduce, the local work of the preconditioner, the rest of the matvec
+  (mask, loop overhead) and the rest of GMRES (orthogonalization updates,
+  local dot products, Givens rotations, forming the solution, preconditioner
+  setup). The "rest" columns are differences of maxima over ranks, clipped at
+  zero. The gather-scatter timer counts the calls in the matvec and in the
+  Schwarz preconditioner together; they move the same data, so the time is
+  split between the two in proportion to their call counts.
 * Load imbalance = max / average over ranks of the Kronecker time.
+* Preconditioner comparison (precond_h, precond_p): medians over the
+  repetitions of the iterations, time to solution and time per iteration,
+  and the speedup in time to solution over no preconditioner on the same
+  problem. GMRES is not restarted, so iteration j orthogonalizes against j
+  vectors: the average time per iteration grows with the iteration count,
+  and a preconditioner that needs fewer iterations can cost less per
+  iteration even though each one also applies the preconditioner.
 """
 
 import sys
@@ -55,8 +76,14 @@ def load(results: Path, study: str) -> pd.DataFrame:
         return pd.DataFrame()
     df = pd.concat([pd.read_csv(f) for f in files], ignore_index=True)
     # iterations actually performed (iters is -1 when the cap was reached);
-    # every CG iteration does exactly one matvec, plus one for the residual
+    # every GMRES iteration does exactly one matvec, plus one for the residual
     df["iters_done"] = df["n_matvec"] - 1
+    df["converged"] = df["iters"] >= 0
+    if "precond" not in df:  # results written before the preconditioners
+        df["precond"] = "none"
+    for col in ["t_precond_max", "t_precond_avg", "t_precond_min", "n_precond"]:
+        if col not in df:
+            df[col] = 0.0
     return df
 
 
@@ -91,8 +118,9 @@ def p_convergence(df, figures, tables):
     fig.savefig(figures / "p_convergence.png", dpi=150)
     plt.close(fig)
 
-    write_table(df[["nx", "npts", "dofs", "iters_done", "l2_error", "linf_error"]]
-                .rename(columns={"iters_done": "cg_iters"}), tables, "p_convergence")
+    write_table(df[["nx", "npts", "dofs", "iters_done", "converged", "l2_error",
+                    "linf_error"]]
+                .rename(columns={"iters_done": "gmres_iters"}), tables, "p_convergence")
 
 
 def h_convergence(df, figures, tables):
@@ -134,8 +162,8 @@ def h_convergence(df, figures, tables):
     plt.close(fig)
 
     out = pd.concat(rows)
-    write_table(out[["npts", "nx", "h", "dofs", "iters_done", "l2_error", "l2_rate",
-                     "linf_error"]].rename(columns={"iters_done": "cg_iters"}),
+    write_table(out[["npts", "nx", "h", "dofs", "iters_done", "converged", "l2_error",
+                     "l2_rate", "linf_error"]].rename(columns={"iters_done": "gmres_iters"}),
                 tables, "h_convergence")
 
 
@@ -144,13 +172,21 @@ def timing_summary(df):
     df = df.copy()
     df["t_per_iter"] = df["t_solve_max"] / df["n_matvec"]
     df["imbalance"] = df["t_kronecker_max"] / df["t_kronecker_avg"]
+    # share of the gather-scatter calls made by the matvec (the rest are the
+    # preconditioner's, see the module docstring)
+    df["gs_matvec_share"] = (df["n_matvec"] / df["n_gather_scatter"]).clip(upper=1)
     cols = ["t_setup_max", "t_solve_max", "t_matvec_max", "t_kronecker_max",
-            "t_gather_scatter_max", "t_allreduce_max", "t_per_iter", "imbalance",
-            "iters_done", "dofs"]
+            "t_gather_scatter_max", "t_allreduce_max", "t_precond_max",
+            "gs_matvec_share", "t_per_iter", "imbalance", "iters_done", "dofs"]
     g = df.groupby("ranks")[cols].median().reset_index()
     g["reps"] = df.groupby("ranks").size().values
-    g["other_matvec"] = (g.t_matvec_max - g.t_kronecker_max - g.t_gather_scatter_max).clip(lower=0)
-    g["other_cg"] = (g.t_solve_max - g.t_matvec_max - g.t_allreduce_max).clip(lower=0)
+    g["converged"] = df.groupby("ranks")["converged"].all().values
+    gs_matvec = g.t_gather_scatter_max * g.gs_matvec_share
+    gs_precond = g.t_gather_scatter_max - gs_matvec
+    g["precond_local"] = (g.t_precond_max - gs_precond).clip(lower=0)
+    g["other_matvec"] = (g.t_matvec_max - g.t_kronecker_max - gs_matvec).clip(lower=0)
+    g["other_gmres"] = (g.t_solve_max - g.t_matvec_max - g.t_allreduce_max
+                        - g.t_precond_max).clip(lower=0)
     return g.sort_values("ranks").reset_index(drop=True)
 
 
@@ -158,8 +194,11 @@ def breakdown_plot(g, figures, name, title):
     parts = [("t_kronecker_max", "Kronecker products"),
              ("t_gather_scatter_max", "gather-scatter (gslib)"),
              ("t_allreduce_max", "Allreduce"),
+             ("precond_local", "preconditioner (local)"),
              ("other_matvec", "rest of matvec"),
-             ("other_cg", "rest of CG")]
+             ("other_gmres", "rest of GMRES")]
+    if not g["precond_local"].any():  # unpreconditioned: drop the empty part
+        parts = [p for p in parts if p[0] != "precond_local"]
     x = np.arange(len(g))
     fig, axes = plt.subplots(1, 2, figsize=(11, 4.5))
     bottom = np.zeros(len(g))
@@ -186,8 +225,15 @@ def breakdown_plot(g, figures, name, title):
     plt.close(fig)
 
 
-def strong_scaling(df, figures, tables):
+def precond_title(name):
+    """' (<precond>)' for strong_scaling_<precond>, '' for the main study."""
+    pc = name.split("_scaling")[1].lstrip("_")
+    return f" ({pc})" if pc else ""
+
+
+def strong_scaling(df, figures, tables, name="strong_scaling"):
     g = timing_summary(df)
+    title = "strong scaling" + precond_title(name)
     p0, t0 = g.ranks.iloc[0], g.t_solve_max.iloc[0]
     g["speedup"] = p0 * t0 / g.t_solve_max
     g["efficiency"] = g.speedup / g.ranks
@@ -206,26 +252,28 @@ def strong_scaling(df, figures, tables):
         ax.grid(True, which="both", alpha=0.3)
     rank_axis(axes[0], g.ranks / p0, axis="y")  # ideal speedup values
     axes[0].legend()
-    axes[0].set_title(f"strong scaling ({int(g.dofs.iloc[0])} dofs)")
+    axes[0].set_title(f"{title} ({int(g.dofs.iloc[0])} dofs)")
     fig.tight_layout()
-    fig.savefig(figures / "strong_scaling.png", dpi=150)
+    fig.savefig(figures / f"{name}.png", dpi=150)
     plt.close(fig)
-    breakdown_plot(g, figures, "strong_scaling", "strong scaling")
+    breakdown_plot(g, figures, name, title)
 
-    write_table(g[["ranks", "reps", "dofs", "iters_done", "t_setup_max", "t_solve_max",
-                   "t_per_iter", "speedup", "efficiency", "t_kronecker_max",
-                   "t_gather_scatter_max", "t_allreduce_max", "imbalance"]]
-                .rename(columns={"iters_done": "cg_iters"}), tables, "strong_scaling")
+    write_table(g[["ranks", "reps", "dofs", "iters_done", "converged", "t_setup_max",
+                   "t_solve_max", "t_per_iter", "speedup", "efficiency",
+                   "t_kronecker_max", "t_gather_scatter_max", "t_allreduce_max",
+                   "t_precond_max", "imbalance"]]
+                .rename(columns={"iters_done": "gmres_iters"}), tables, name)
 
 
-def weak_scaling(df, figures, tables):
+def weak_scaling(df, figures, tables, name="weak_scaling"):
     g = timing_summary(df)
+    title = "weak scaling" + precond_title(name)
     g["efficiency_total"] = g.t_solve_max.iloc[0] / g.t_solve_max
     g["efficiency_per_iter"] = g.t_per_iter.iloc[0] / g.t_per_iter
 
     fig, axes = plt.subplots(1, 2, figsize=(11, 4.5))
-    axes[0].semilogx(g.ranks, g.t_per_iter, "o-", label="time per CG iteration")
-    axes[0].set_ylabel("time per CG iteration [s]")
+    axes[0].semilogx(g.ranks, g.t_per_iter, "o-", label="time per GMRES iteration")
+    axes[0].set_ylabel("time per GMRES iteration [s]")
     axes[1].semilogx(g.ranks, g.efficiency_per_iter, "o-", label="per iteration")
     axes[1].semilogx(g.ranks, g.efficiency_total, "s--", label="total solve")
     axes[1].axhline(1.0, color="k", ls="--")
@@ -237,17 +285,160 @@ def weak_scaling(df, figures, tables):
         rank_axis(ax, g.ranks)
         ax.grid(True, which="both", alpha=0.3)
     per_rank = int(g.dofs.iloc[0])
-    axes[0].set_title(f"weak scaling (~{per_rank} dofs per rank)")
+    axes[0].set_title(f"{title} (~{per_rank} dofs per rank)")
     fig.tight_layout()
-    fig.savefig(figures / "weak_scaling.png", dpi=150)
+    fig.savefig(figures / f"{name}.png", dpi=150)
     plt.close(fig)
-    breakdown_plot(g, figures, "weak_scaling", "weak scaling")
+    breakdown_plot(g, figures, name, title)
 
-    write_table(g[["ranks", "reps", "dofs", "iters_done", "t_setup_max", "t_solve_max",
-                   "t_per_iter", "efficiency_per_iter", "efficiency_total",
-                   "t_kronecker_max", "t_gather_scatter_max", "t_allreduce_max",
-                   "imbalance"]].rename(columns={"iters_done": "cg_iters"}),
-                tables, "weak_scaling")
+    write_table(g[["ranks", "reps", "dofs", "iters_done", "converged", "t_setup_max",
+                   "t_solve_max", "t_per_iter", "efficiency_per_iter",
+                   "efficiency_total", "t_kronecker_max", "t_gather_scatter_max",
+                   "t_allreduce_max", "t_precond_max", "imbalance"]]
+                .rename(columns={"iters_done": "gmres_iters"}), tables, name)
+
+
+# one fixed color, marker and line style per preconditioner, so the series are
+# told apart without color too, and keep their look across every figure
+PRECOND_ORDER = ["none", "jacobi", "schwarz"]
+PRECOND_STYLE = {"none": dict(color="C0", marker="o", ls="-"),
+                 "jacobi": dict(color="C1", marker="s", ls="--"),
+                 "schwarz": dict(color="C2", marker="^", ls="-.")}
+
+
+def precond_plot(ax, x, y, pc, converged=None, plot=None):
+    """One preconditioner's series. Points that did not converge (stopped at
+    the iteration cap) are drawn hollow."""
+    plot = plot or ax.plot
+    st = PRECOND_STYLE.get(pc, dict(marker="o", ls="-"))
+    line, = plot(x, y, ls=st["ls"], color=st.get("color"), label=pc)
+    color = line.get_color()
+    x, y = np.asarray(x), np.asarray(y)
+    ok = np.ones(len(x), bool) if converged is None else np.asarray(converged, bool)
+    ax.plot(x[ok], y[ok], st["marker"], color=color, ms=7, ls="none")
+    if (~ok).any():
+        ax.plot(x[~ok], y[~ok], st["marker"], color=color, ms=7, ls="none",
+                mfc="white", mew=1.5)
+
+
+def precond_sweep(df, figures, tables, name, xcol, xlabel, fixed):
+    """Preconditioner comparison over one discretization parameter (xcol =
+    nx for the h sweep, npts for the p sweep): GMRES iterations, time to
+    solution and time per iteration, medians over the repetitions."""
+    df = df.copy()
+    df["t_per_iter"] = df["t_solve_max"] / df["n_matvec"]
+    keys = ["precond", "nx", "npts"]
+    g = (df.groupby(keys)
+           .agg(dofs=("dofs", "first"), reps=("label", "size"),
+                iters_done=("iters_done", "median"),
+                converged=("converged", "all"),
+                t_solve_max=("t_solve_max", "median"),
+                t_per_iter=("t_per_iter", "median"),
+                t_precond_max=("t_precond_max", "median"),
+                l2_error=("l2_error", "median"))
+           .reset_index())
+    # time to solution relative to no preconditioner on the same problem
+    base = g[g.precond == "none"].set_index(["nx", "npts"])["t_solve_max"]
+    g["speedup_vs_none"] = [
+        base.get((nx, n), np.nan) / t for nx, n, t in zip(g.nx, g.npts, g.t_solve_max)]
+    g["precond"] = pd.Categorical(g["precond"], PRECOND_ORDER + sorted(
+        set(g.precond) - set(PRECOND_ORDER)), ordered=True)
+    g = g.sort_values(["precond", xcol]).reset_index(drop=True)
+
+    fig, axes = plt.subplots(1, 3, figsize=(15, 4.5))
+    for pc, gp in g.groupby("precond", observed=True):
+        precond_plot(axes[0], gp[xcol], gp.iters_done, pc, gp.converged)
+        precond_plot(axes[1], gp[xcol], gp.t_solve_max, pc, gp.converged)
+        precond_plot(axes[2], gp[xcol], gp.t_per_iter, pc, gp.converged)
+    axes[0].set_ylabel("GMRES iterations")
+    axes[1].set_ylabel("solve time [s] (max over ranks)")
+    axes[2].set_ylabel("time per GMRES iteration [s]")
+    titles = ["iterations", "time to solution", "cost per iteration"]
+    for ax, t in zip(axes, titles):
+        if xcol == "nx":
+            ax.set_xscale("log", base=2)
+            ax.xaxis.set_major_locator(FixedLocator(sorted(g[xcol].unique())))
+            ax.xaxis.set_minor_locator(NullLocator())
+            ax.xaxis.set_major_formatter(lambda v, _pos: f"{v:g}")
+        else:
+            ax.set_xticks(sorted(g[xcol].unique()))
+        ax.set_yscale("log")
+        ax.set_xlabel(xlabel)
+        ax.set_title(f"{t} ({fixed})")
+        ax.grid(True, which="both", alpha=0.3)
+    axes[0].legend(title="preconditioner")
+    if not g.converged.all():
+        axes[0].text(0.02, 0.98, "hollow: stopped at the iteration cap",
+                     transform=axes[0].transAxes, va="top", fontsize=8)
+    fig.tight_layout()
+    fig.savefig(figures / f"{name}.png", dpi=150)
+    plt.close(fig)
+
+    write_table(g[["precond", "nx", "npts", "dofs", "reps", "iters_done", "converged",
+                   "t_solve_max", "t_per_iter", "t_precond_max", "speedup_vs_none",
+                   "l2_error"]].rename(columns={"iters_done": "gmres_iters"}),
+                tables, name)
+
+
+def precond_h(df, figures, tables):
+    npts = ", ".join(str(n) for n in sorted(df.npts.unique()))
+    precond_sweep(df, figures, tables, "precond_h", "nx",
+                  "elements per direction", f"npts = {npts}")
+
+
+def precond_p(df, figures, tables):
+    nx = ", ".join(str(n) for n in sorted(df.nx.unique()))
+    precond_sweep(df, figures, tables, "precond_p", "npts",
+                  "GLL points per direction per element", f"{nx}^3 elements")
+
+
+def scaling_comparison(dfs, figures, tables, kind):
+    """Strong or weak scaling of every preconditioner on one figure: solve
+    time, time per iteration and the efficiency based on the latter."""
+    rows = []
+    for pc, df in dfs.items():
+        g = timing_summary(df)
+        g.insert(0, "precond", pc)
+        if kind == "strong":
+            p0, t0 = g.ranks.iloc[0], g.t_per_iter.iloc[0]
+            g["efficiency_per_iter"] = p0 * t0 / (g.t_per_iter * g.ranks)
+        else:
+            g["efficiency_per_iter"] = g.t_per_iter.iloc[0] / g.t_per_iter
+        rows.append(g)
+    g = pd.concat(rows, ignore_index=True)
+
+    fig, axes = plt.subplots(1, 3, figsize=(15, 4.5))
+    for pc, gp in g.groupby("precond", sort=False):
+        plot = axes[0].loglog if kind == "strong" else axes[0].semilogx
+        precond_plot(axes[0], gp.ranks, gp.t_solve_max, pc, gp.converged, plot)
+        plot = axes[1].loglog if kind == "strong" else axes[1].semilogx
+        precond_plot(axes[1], gp.ranks, gp.t_per_iter, pc, gp.converged, plot)
+        precond_plot(axes[2], gp.ranks, gp.efficiency_per_iter, pc, gp.converged,
+                     axes[2].semilogx)
+    axes[0].set_ylabel("solve time [s] (max over ranks)")
+    axes[1].set_ylabel("time per GMRES iteration [s]")
+    axes[2].set_ylabel("parallel efficiency (per iteration)")
+    axes[2].axhline(1.0, color="k", ls="--")
+    axes[2].set_ylim(0, 1.2)
+    for ax in axes:
+        ax.set_xlabel("MPI ranks")
+        rank_axis(ax, sorted(g.ranks.unique()))
+        ax.grid(True, which="both", alpha=0.3)
+    axes[0].legend(title="preconditioner")
+    if not g.converged.all():
+        axes[0].text(0.02, 0.02, "hollow: stopped at the iteration cap",
+                     transform=axes[0].transAxes, va="bottom", fontsize=8)
+    axes[0].set_title(f"{kind} scaling: solve time")
+    axes[1].set_title(f"{kind} scaling: cost per iteration")
+    axes[2].set_title(f"{kind} scaling: efficiency per iteration")
+    fig.tight_layout()
+    fig.savefig(figures / f"{kind}_scaling_precond.png", dpi=150)
+    plt.close(fig)
+
+    write_table(g[["precond", "ranks", "reps", "iters_done", "converged",
+                   "t_solve_max", "t_per_iter", "efficiency_per_iter",
+                   "t_precond_max"]].rename(columns={"iters_done": "gmres_iters"}),
+                tables, f"{kind}_scaling_precond")
 
 
 def main():
@@ -257,15 +448,31 @@ def main():
     tables.mkdir(parents=True, exist_ok=True)
 
     studies = {"p_convergence": p_convergence, "h_convergence": h_convergence,
-               "strong_scaling": strong_scaling, "weak_scaling": weak_scaling}
+               "strong_scaling": strong_scaling, "weak_scaling": weak_scaling,
+               "precond_h": precond_h, "precond_p": precond_p}
+    for pc in PRECOND_ORDER[1:]:
+        studies[f"strong_scaling_{pc}"] = (
+            lambda df, f, t, n=f"strong_scaling_{pc}": strong_scaling(df, f, t, n))
+        studies[f"weak_scaling_{pc}"] = (
+            lambda df, f, t, n=f"weak_scaling_{pc}": weak_scaling(df, f, t, n))
     found = False
+    loaded = {}
     for study, func in studies.items():
         df = load(results, study)
         if df.empty:
             print(f"(no results for {study}, skipped)")
             continue
         found = True
+        loaded[study] = df
         func(df, figures, tables)
+
+    # scaling of every preconditioner together, once more than one has results
+    for kind in ["strong", "weak"]:
+        dfs = {pc: loaded[s] for pc in PRECOND_ORDER
+               for s in [f"{kind}_scaling" + ("" if pc == "none" else f"_{pc}")]
+               if s in loaded}
+        if len(dfs) > 1:
+            scaling_comparison(dfs, figures, tables, kind)
     if not found:
         sys.exit(f"no results found in {results}")
     print(f"\nfigures: {figures}\ntables:  {tables}")
