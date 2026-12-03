@@ -6,8 +6,29 @@
 \usepackage{subcaption}
 \usepackage{booktabs}
 \usepackage{placeins}
+\usepackage{algorithm}
+\usepackage{algpseudocode}
+\usepackage{tikz}
+\usepackage{pgfplots}
+\usepackage{pgfplotstable}
+\pgfplotsset{compat=1.18}
 \usepackage[colorlinks=true,linkcolor=black,urlcolor=blue,citecolor=black]{hyperref}
 \usepackage[capitalise,noabbrev]{cleveref}
+
+% plot only the CSV rows whose column #1 equals #2
+\pgfplotsset{
+  discard if not/.style 2 args={
+    x filter/.append code={
+      \edef\tempa{\thisrow{#1}}\edef\tempb{#2}
+      \ifx\tempa\tempb\else\def\pgfmathresult{inf}\fi
+    }
+  }
+}
+\newcommand{\kappacsv}{../results/kappa.csv}
+\pgfplotscreateplotcyclelist{hwcolors}{
+  {red, mark=*}, {blue, mark=square*}, {teal, mark=triangle*},
+  {orange, mark=diamond*}, {violet, mark=pentagon*}, {black, mark=o}}
+\newcommand{\effcsv}{../results/efficiency_local.csv}
 
 \title{\textbf{High Performance Parallel Computing \\ Homework 5: Domain Decomposition I}}
 \author{Liam Pohlmann, Alex Shaffer}
@@ -19,8 +40,245 @@
 
 \section*{Question 1: Serial Jacobi}
 
+\subsection*{Discretization}
+With $h = L/N$ there are $M = N-1$ interior points per direction and $n = M^2$ unknowns.
+We number interior point $(i, j)$, at $x = ih$, $y = jh$, as unknown $k = (i-1)M + (j-1)$.
+Multiplying the grid equation~(2) by $-1$ gives a symmetric positive definite system $Au = b$:
+row $k$ of $A$ has $4/h^2$ on the diagonal and $-1/h^2$ for each interior neighbor,
+and every neighbor that lies on the boundary moves to the right-hand side as $u_b/h^2$ (with $f = 0$, that is all of $b$).
+We test with $u_b = u_e = \sin(2x)e^{-2y}$, which is harmonic, so the finite-difference solution should differ from $u_e$ by $O(h^2)$.
+
+\subsection*{Algorithm}
+Jacobi iteration solves row $i$ for $x_i$ using the previous iterate for every other unknown (\cref{alg:jacobi}).
+The residual costs nothing extra: with $\sigma_i = \sum_{j\neq i} a_{ij}x^k_j$, already needed for the update,
+$r_i = b_i - \sigma_i - a_{ii}x^k_i = a_{ii}(x^{k+1}_i - x^k_i)$.
+We start from $x^0 = 0$, so $r^0 = b$, and stop at the first $k$ with $\|r^k\|_2 \le 10^{-d}\|r^0\|_2$,
+i.e.\ after gaining $d$ digits in the relative residual.
+
+\begin{algorithm}[htbp]
+\caption{Jacobi iteration for $Ax = b$ (dense $A$; \texttt{SerialJacobi})}
+\label{alg:jacobi}
+\begin{algorithmic}[1]
+\State $x^0 \gets 0$
+\For{$k = 0, 1, 2, \dots$}
+  \For{$i = 1, \dots, n$}
+    \State $\sigma_i \gets \sum_{j \ne i} a_{ij} x^k_j$
+    \State $x^{k+1}_i \gets (b_i - \sigma_i)/a_{ii}$
+    \State $r_i \gets b_i - \sigma_i - a_{ii}x^k_i$ \Comment{$= (b - Ax^k)_i$}
+  \EndFor
+  \State \textbf{if} $\|r\|_2 \le \mathrm{tol}\cdot\|r^0\|_2$ \textbf{then return} $x^{k+1}$
+\EndFor
+\end{algorithmic}
+\end{algorithm}
+
+\subsection*{Expected iteration count}
+The eigenvalues of $A$ are $\lambda_{pq} = \frac{4}{h^2}\left(\sin^2\frac{p\pi}{2N} + \sin^2\frac{q\pi}{2N}\right)$, $p, q = 1, \dots, N-1$, so
+\[
+  \kappa = \frac{\lambda_{\max}}{\lambda_{\min}} = \cot^2\!\left(\frac{\pi}{2N}\right) \approx \frac{4N^2}{\pi^2}.
+\]
+The Jacobi iteration matrix $I - D^{-1}A = I - \frac{h^2}{4}A$ has spectral radius $\rho = \cos(\pi/N)$,
+so asymptotically each iteration multiplies the error (and residual) by $\rho$, and $d$ digits take
+\[
+  k \approx \frac{d \ln 10}{-\ln\rho} \approx \frac{2\ln 10}{\pi^2}\,d N^2 = \frac{\ln 10}{2}\,d\kappa \approx 1.15\,d\kappa,
+\]
+which is the in-class estimate $k_{\max} \approx d\kappa$ up to a constant close to one.
+
+\subsection*{Results}
+RESULTS-Q1
+
+\begin{figure}[htbp]
+\centering
+\begin{subfigure}{0.49\linewidth}
+\centering
+\begin{tikzpicture}
+\begin{loglogaxis}[
+  width=\linewidth, height=6.2cm,
+  xlabel={$N$}, ylabel={iterations $k$},
+  log basis x=2, xtick={8,16,32,64,128,256}, xticklabels={8,16,32,64,128,256},
+  legend pos=north west, legend style={font=\scriptsize},
+  cycle list name=hwcolors, grid=major, grid style={gray!20},
+]
+\pgfplotsinvokeforeach{2,4,6,8}{
+  \addplot+[thick, discard if not={d}{#1}] table[x=N, y=k, col sep=comma] {\kappacsv};
+  \addlegendentry{$d = #1$}
+}
+\addplot[red, dashed, forget plot, discard if not={d}{2}]
+  table[x=N, y expr={1.1513*\thisrow{d}*\thisrow{kappa}}, col sep=comma] {\kappacsv};
+\addplot[blue, dashed, forget plot, discard if not={d}{4}]
+  table[x=N, y expr={1.1513*\thisrow{d}*\thisrow{kappa}}, col sep=comma] {\kappacsv};
+\addplot[teal, dashed, forget plot, discard if not={d}{6}]
+  table[x=N, y expr={1.1513*\thisrow{d}*\thisrow{kappa}}, col sep=comma] {\kappacsv};
+\addplot[orange, dashed, forget plot, discard if not={d}{8}]
+  table[x=N, y expr={1.1513*\thisrow{d}*\thisrow{kappa}}, col sep=comma] {\kappacsv};
+\end{loglogaxis}
+\end{tikzpicture}
+\caption{Iterations against $N$; dashed: $\frac{\ln 10}{2}d\kappa$.}
+\label{fig:k-vs-N}
+\end{subfigure}
+\hfill
+\begin{subfigure}{0.49\linewidth}
+\centering
+\begin{tikzpicture}
+\begin{axis}[
+  width=\linewidth, height=6.2cm,
+  xlabel={digits $d$}, ylabel={$k/\kappa$},
+  xtick={2,4,6,8}, legend pos=north west, legend style={font=\scriptsize},
+  cycle list name=hwcolors, grid=major, grid style={gray!20},
+]
+\pgfplotsinvokeforeach{8,16,32,64,128,256}{
+  \addplot+[thick, discard if not={N}{#1}]
+    table[x=d, y expr={\thisrow{k}/\thisrow{kappa}}, col sep=comma] {\kappacsv};
+  \addlegendentry{$N = #1$}
+}
+\addplot[black, dashed, domain=2:8] {1.1513*x};
+\addlegendentry{$\frac{\ln 10}{2}d$}
+\end{axis}
+\end{tikzpicture}
+\caption{Iterations per unit of $\kappa$ against $d$.}
+\label{fig:k-vs-d}
+\end{subfigure}
+\caption{Jacobi iterations to reduce the relative residual by $10^{-d}$.
+$N \le 64$: dense \texttt{SerialJacobi}; $N = 128, 256$: \cref{alg:mpi} on one rank (dense $A$ would need 2\,GB and more), which gives the same iterates.}
+\label{fig:kappa}
+\end{figure}
+
+\subsection*{How accurate is the solver?}
+ACCURACY-Q1
+
+\FloatBarrier
 \section*{Question 2: Distributed-Memory Jacobi}
 
+\subsection*{Algorithm}
+The parallel solver never forms $A$.
+Substituting the entries of $A$ into \cref{alg:jacobi}, with $f=0$, the update at interior point $(i,j)$ is simply the average of its four neighbors,
+\[
+  u^{k+1}_{ij} = \tfrac14\left(u^k_{i-1,j} + u^k_{i+1,j} + u^k_{i,j-1} + u^k_{i,j+1}\right),
+\]
+where a neighbor on the boundary contributes its boundary value; the residual is again free, $r_{ij} = \frac{4}{h^2}(u^{k+1}_{ij} - u^k_{ij})$.
+We split the $M\times M$ interior points into a $P_x \times P_y$ grid of blocks (\texttt{MPI\_Dims\_create}, \texttt{MPI\_Cart\_create});
+each rank stores its $m_x \times m_y$ block plus one layer of \emph{ghost} points around it (\cref{fig:ghosts}).
+A ghost line on the edge of the domain holds boundary values, set once;
+any other ghost line holds a copy of the neighboring rank's outermost owned line, refreshed every iteration.
+The update loop is then identical on every rank and needs no special cases (\cref{alg:mpi}).
+
+\begin{figure}[htbp]
+\centering
+\begin{tikzpicture}[scale=0.62]
+  % 8 x 8 interior points split into 2 x 2 blocks of 4 x 4, with the boundary ring
+  \foreach \x in {0,...,9} \foreach \y in {0,...,9} {
+    \pgfmathtruncatemacro{\edge}{(\x==0)||(\x==9)||(\y==0)||(\y==9)}
+    \ifnum\edge=1 \fill[gray!60] (\x,\y) circle (0.12); \else \fill[black] (\x,\y) circle (0.12); \fi
+  }
+  \draw[thick, blue] (0.5,0.5) rectangle (4.5,4.5);
+  \draw[thick, blue] (4.5,0.5) rectangle (8.5,4.5);
+  \draw[thick, blue] (0.5,4.5) rectangle (4.5,8.5);
+  \draw[thick, blue] (4.5,4.5) rectangle (8.5,8.5);
+  \node[blue] at (2.5,-0.7) {rank $(0,0)$};
+  \node[blue] at (6.5,-0.7) {rank $(1,0)$};
+  % ghost layer of rank (0,0): its owned points are 1..4, ghosts at 0 and 5
+  \draw[thick, red, dashed, rounded corners] (-0.35,-0.35) rectangle (5.35,5.35);
+  \foreach \t in {1,...,4} {
+    \draw[red, thick] (5,\t) circle (0.22);
+    \draw[red, thick] (\t,5) circle (0.22);
+  }
+\end{tikzpicture}
+\caption{2D block decomposition of the interior points ($N = 9$, $P = 4$).
+Each rank stores its block (black) and a ghost layer (dashed): boundary values on the domain edge (gray),
+and copies of the neighbors' outermost lines elsewhere (red circles).}
+\label{fig:ghosts}
+\end{figure}
+
+\begin{algorithm}[htbp]
+\caption{Matrix-free parallel Jacobi, as run by every rank (\texttt{MPIJacobiMatrixFree})}
+\label{alg:mpi}
+\begin{algorithmic}[1]
+\State Find my block $(p_x, p_y)$ in the $P_x \times P_y$ grid and my four neighbors (\texttt{MPI\_PROC\_NULL} at the domain edge)
+\State Own $m_x \times m_y$ points, starting after global indices $(i_s, j_s)$; allocate $u, u'$ of size $(m_x+2)(m_y+2)$, set to $0$
+\State Fill the ghost lines on the domain edge with $u_b$ evaluated at global coordinates
+\For{$k = 0, 1, 2, \dots$}
+  \State Exchange ghost lines with the four neighbors (four \texttt{MPI\_Sendrecv} shifts)
+  \State $s \gets 0$
+  \For{each owned point $(i,j)$}
+    \State $u'_{ij} \gets \frac14(u_{i-1,j} + u_{i+1,j} + u_{i,j-1} + u_{i,j+1})$
+    \State $s \gets s + \left(\frac{4}{h^2}(u'_{ij} - u_{ij})\right)^2$
+  \EndFor
+  \State $\|r\|_2 \gets \sqrt{\textstyle\sum_{\text{ranks}} s}$ \Comment{\texttt{MPI\_Allreduce}}
+  \State swap $u \leftrightarrow u'$
+  \State \textbf{if} $\|r\|_2 \le \mathrm{tol}\cdot\|r^0\|_2$ \textbf{then stop}
+\EndFor
+\end{algorithmic}
+\end{algorithm}
+
+Per iteration a rank does $8\,n/P$ flops (4 for the update, 4 for the residual) on $n/P$ points,
+but communicates only about $4\sqrt{n/P}$ values with its neighbors, plus one scalar \texttt{MPI\_Allreduce}, whose latency grows like $\log P$.
+The ratio of communication to work therefore falls like $(n/P)^{-1/2}$, so efficiency should improve as $n/P$ grows.
+
+\subsection*{Verification}
+Jacobi is deterministic, so the parallel solver must reproduce the serial one iteration for iteration, for any $P$.
+We solve with $N = 11$, $u_b = u_e$ and a relative tolerance of $10^{-8}$ using \texttt{SerialJacobi} (\cref{alg:jacobi}),
+a row-partitioned dense MPI version, and \cref{alg:mpi}, for $P \in \{1, 2, 4, 6, 7, 16\}$.
+These include non-square blocks ($P = 2, 6$), a $7\times1$ process grid, and ranks with no domain edge at all ($P=16$).
+In every case all three solvers stop after the same 400 iterations, and the matrix-free solution differs from the serial one by at most $4.4\times10^{-16}$,
+i.e.\ rounding: the matrix-free residual is computed as $\frac{4}{h^2}(u^{k+1}_{ij} - u^k_{ij})$ rather than as $b_i - \sigma_i - a_{ii}x^k_i$.
+The same agreement holds at $N = 33$ with $P \in \{1, 5, 6, 12\}$ (3276 iterations, difference $2.0\times10^{-15}$).
+
+\subsection*{Parallel efficiency}
+We time \cref{alg:mpi} for a \emph{fixed} number of iterations rather than to a tolerance.
+The iteration count to converge grows like $\kappa \sim N^2$ (Question 1), so time-to-solution would mix the algorithm's convergence with the parallel cost;
+what parallel efficiency measures is the cost of one iteration, and that is what a fixed count isolates.
+(For Jacobi the count does not even depend on $P$, as the verification shows, so nothing is lost.)
+For each $N$ we run $P = 1$ and $P = 16$ with the same iteration count (about $2^{31}$ point updates, between 200 and $10^5$ iterations), take the best of three runs,
+and report $E = T_1 / (16\,T_{16})$ against $n/P$ with $n = N^2$.
+Timers bracket the iteration loop only (setup and the final gather of the solution are excluded),
+and separately accumulate the ghost exchange and the residual \texttt{MPI\_Allreduce}; each is the maximum over ranks.
+The cluster job is \texttt{scaling.sh} (two exclusive nodes, 8 ranks per node), and \texttt{efficiency.py} turns its CSV into the efficiency table.
+
+RESULTS-Q2
+
+\begin{figure}[htbp]
+\centering
+\begin{subfigure}{0.49\linewidth}
+\centering
+\begin{tikzpicture}
+\begin{semilogxaxis}[
+  width=\linewidth, height=6.2cm,
+  xlabel={$n/P$}, ylabel={efficiency $T_1/(P\,T_P)$},
+  ymin=0, ymax=1.3, grid=major, grid style={gray!20},
+  legend pos=north west, legend style={font=\scriptsize},
+]
+\addplot[blue, thick, mark=square*] table[x=n_per_P, y=efficiency, col sep=comma] {\effcsv};
+\addlegendentry{$P = 16$}
+\addplot[red, dashed, domain=10:1e7] {0.8};
+\addlegendentry{$E = 0.8$}
+\end{semilogxaxis}
+\end{tikzpicture}
+\caption{Parallel efficiency.}
+\label{fig:efficiency}
+\end{subfigure}
+\hfill
+\begin{subfigure}{0.49\linewidth}
+\centering
+\begin{tikzpicture}
+\begin{semilogxaxis}[
+  width=\linewidth, height=6.2cm,
+  xlabel={$n/P$}, ylabel={fraction of $T_{16}$},
+  ymin=0, ymax=1, grid=major, grid style={gray!20},
+  legend pos=north east, legend style={font=\scriptsize},
+]
+\addplot[teal, thick, mark=triangle*] table[x=n_per_P, y=exchange_frac, col sep=comma] {\effcsv};
+\addlegendentry{ghost exchange}
+\addplot[orange, thick, mark=diamond*] table[x=n_per_P, y=allreduce_frac, col sep=comma] {\effcsv};
+\addlegendentry{\texttt{MPI\_Allreduce}}
+\end{semilogxaxis}
+\end{tikzpicture}
+\caption{Where the time goes at $P = 16$.}
+\label{fig:breakdown}
+\end{subfigure}
+\caption{Fixed-iteration timings of \cref{alg:mpi}. EFFCAPTION}
+\label{fig:scaling}
+\end{figure}
+
+\FloatBarrier
 \section*{Question 3: Jacobi-preconditioned Conjugate Gradient}
 
 \section*{Question 4: Coarse-Grid Correction}
