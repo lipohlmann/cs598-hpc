@@ -374,6 +374,17 @@ Vector MPIJacobiMatrixFree(const size_t N, const double L,
     //    - start points:  rows 3 and 4 of the table above
     //    - tags:          2 and 3
     //   CHECKPOINT: -np 4, 6 and 16 now work too.
+    MPI_Sendrecv(&u.data[FlatIndex(my_y + 2, 1, 1)],  // send: first owned col
+                 1, y_ghosts,                         // a col is my_x doubles
+                 low_y, 2,                            // to low_y, with tag 2
+                 &u.data[FlatIndex(my_y + 2, 1, my_y + 1)],  // recv: ghosts
+                 1, y_ghosts,                                // same size
+                 high_y, 2,  // from high_y; the tag matches its send (2)
+                 cart_comm, MPI_STATUS_IGNORE);
+
+    MPI_Sendrecv(&u.data[FlatIndex(my_y + 2, 1, my_y)], 1, y_ghosts, high_y, 3,
+                 &u.data[FlatIndex(my_y + 2, 1, 0)], 1, y_ghosts, low_y, 3,
+                 cart_comm, MPI_STATUS_IGNORE);
 
     // 7b. Update every owned point (i = 1..mx, j = 1..my):
     //
@@ -387,6 +398,19 @@ Vector MPIJacobiMatrixFree(const size_t N, const double L,
     //     Sum r^2 over owned points. Reset the sum to 0 every iteration.
 
     // TODO (Liam) 1 of 3: the double loop, adding r * r to local_residual_sqrd.
+    for (size_t i = 1; i < my_x + 1; i++) {
+      for (size_t j = 1; j < my_y + 1; j++) {
+        u_new.data[FlatIndex(my_y + 2, i, j)] =
+            0.25 * (u.data[FlatIndex(my_y + 2, i - 1, j)] +
+                    u.data[FlatIndex(my_y + 2, i + 1, j)] +
+                    u.data[FlatIndex(my_y + 2, i, j - 1)] +
+                    u.data[FlatIndex(my_y + 2, i, j + 1)]);
+        double residual = 4.0 / h / h *
+                          (u_new.data[FlatIndex(my_y + 2, i, j)] -
+                           u.data[FlatIndex(my_y + 2, i, j)]);
+        local_residual_sqrd += residual * residual;
+      }
+    }
 
     // 7c. Add up every rank's sum, so all ranks know the global residual.
     MPI_Allreduce(&local_residual_sqrd,   // in: this rank's part
@@ -408,6 +432,9 @@ Vector MPIJacobiMatrixFree(const size_t N, const double L,
     //   wrong. For N = 11 and tol = 1e-8, expect 572 iterations with
     //   boundary_flag = 1 and 543 with 2, and a solution within about 1e-15 of
     //   SerialJacobi.
+    Vector temp = u;
+    u = u_new;
+    u_new = temp;
 
     // every rank has the same residual_norm, so they all stop together
     converged = residual_norm < tol;
