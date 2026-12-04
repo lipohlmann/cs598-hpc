@@ -13,33 +13,52 @@
        & \rho_k                       & =       & \frac{2}{N\left(N+1\right)}\frac{1}{\left[L_N\left(\xi_k\right)\right]^2}
     \end{aligned}
   \end{equation}
-  The above rule is exact for polynomials degree up to $2N-1$.
+  The above rule is exact for polynomials of degree up to $2N-1$.
 \end{frame}
 
-\begin{frame}{Spectral Element Method -- Local Matrices}
-  Using the points in \cref{eq:gll}, which we approximate the integrals for the stiffness and mass matrices.
-  Using \textit{generic} indices $i,j$, we have:
+\begin{frame}{GLL Nodes on the Mesh}
+  \centering
+  \includegraphics[width=\textwidth,height=0.72\textheight,keepaspectratio]{figures/gll_mesh.png}
+
+  \small
+  Each element's nodes are the reference GLL points mapped by \cref{eq:affine-trans}.
+  Nodes on element faces are shared with neighbors, which the gather--scatter operator handles.
+\end{frame}
+
+\begin{frame}{Kronecker Product Form}
+  Substituting \cref{eq:lagrange-expansion} into \cref{eq:weak-form} gives, for every element $e\in\{1,\dots,E\}$:
+  \begin{multline}
+    \label{eq:kronecker-product-form}
+    \mathbf{v}^T_e\Big[
+      \hat{M}_z\otimes \hat{M}_y\otimes \hat{K}_x+
+      \hat{M}_z\otimes \hat{K}_y\otimes \hat{M}_x+
+      \hat{K}_z\otimes \hat{M}_y\otimes \hat{M}_x+\\
+      \hat{M}_z\otimes \hat{M}_y\otimes \hat{C}_x+
+      \hat{M}_z\otimes \hat{C}_y\otimes \hat{M}_x+
+      \hat{C}_z\otimes \hat{M}_y\otimes \hat{M}_x+\\
+      \hat{M}_z\otimes\hat{M}_y\otimes\hat{M}_x
+    \Big]\mathbf{u}_e=
+    \mathbf{v}^T_e\left(\hat{M}_z\otimes\hat{M}_y\otimes\hat{M}_x\right)\mathbf{f}_e.
+  \end{multline}
+  $\hat{K}$, $\hat{C}$, and $\hat{M}$ are the 1D element \textit{stiffness}, \textit{convection}, and \textit{mass} matrices.
+  The forcing $f$ is also interpolated on the GLL nodes of each element.
+\end{frame}
+
+\begin{frame}{1D Element Matrices}
+  For direction $n\in\{x,y,z\}$, with GLL quadrature on the nodes $r_k$:
   \begin{subequations}
-    \begin{equation}
-      \left(\hat{M}_n\right)_{ij}  \approx \frac{L_n}{2}\sum_{k=0}^{N}\rho_k\ell_i (\mu_k)\ell_j (\mu_k)=\begin{cases}
-        \rho_i, & i=j     \\
-        0,      & i\neq j
-      \end{cases}
-    \end{equation}
-    \begin{equation}
-      \left(\hat{K}_n\right)_{ij}  \approx \frac{2}{L_n}\sum_{k=0}^{N}\rho_k \odv{\ell_i}{\mu}(\mu_k)\odv{\ell_j}{\mu}(\mu_k)
-    \end{equation}
-    \begin{equation}
-      \left(\hat{C}_n\right)_{ij}\approx \sum_{k=0}^{N}\rho_k\ell_i (\mu_k)\odv{\ell_j}{\mu}(\mu_k)=\rho_i\odv{\ell_j}{\mu}(\mu_i)
-    \end{equation}
+    \begin{align}
+      \left(\hat{M}_n\right)_{ij} & =\frac{L_n}{2}\int_{-1}^{1}\ell_i\ell_j\odif{r}
+                                  \approx \frac{L_n}{2}\rho_i\,\delta_{ij}                                                                      \\
+      \left(\hat{K}_n\right)_{ij} & =\frac{2}{L_n}\int_{-1}^{1}\odv{\ell_i}{r}\odv{\ell_j}{r}\odif{r}
+                                  \approx \frac{2}{L_n}\sum_{k=0}^{N}\rho_k \odv{\ell_i}{r}(r_k)\odv{\ell_j}{r}(r_k)                            \\
+      \left(\hat{C}_n\right)_{ij} & =\int_{-1}^{1}\ell_i\odv{\ell_j}{r}\odif{r}
+                                  \approx \rho_i\odv{\ell_j}{r}(r_i)
+    \end{align}
   \end{subequations}
-\end{frame}
-
-\begin{frame}{Spectral Element Method -- Local Matrices}
-  Some notes:
   \begin{itemize}
-    \item The mass matrix is \emph{diagonal}, making it trivial to invert.
-    \item the stiffness matrix is \emph{full} but \emph{SPD}.
-    \item The convection matrix is \emph{gross}.
+    \item $\hat{M}_n$ is \emph{diagonal}, so it is trivial to invert.
+    \item $\hat{K}_n$ is \emph{dense} but \emph{SPD}.
+    \item $\hat{C}_n$ is \emph{dense} and \emph{nonsymmetric}.
   \end{itemize}
 \end{frame}
