@@ -2,3 +2,8 @@
 	path = midterm/external/gslib
 	url = https://github.com/Nek5000/gslib
 	ignore = untracked
+
+[submodule "final/external/gslib"]
+        path = final/external/gslib
+        url = https://github.com/Nek5000/gslib
+        ignore = untracked

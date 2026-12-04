@@ -1,0 +1,100 @@
+\begin{frame}{GMRES}
+  \begin{itemize}
+    \item Because of the advective term, we lose nice SPD properties.
+    \item GMRES can handle \emph{any} matrix we throw at it.
+    \item We will be testing the parallelization of this algorithm specifically for advective-like problems.
+  \end{itemize}
+\end{frame}
+
+\begin{frame}{GMRES: Minimization Problem}
+  After $m$ iterations, GMRES \cite{saadGMRESGeneralizedMinimal1986,saadIterativeMethodsSparse2003} picks the $\mathbf{x}_m$ in $\mathbf{x}_0+\mathcal{K}_m(A,\mathbf{r}_0)$ with the smallest residual.
+  Arnoldi builds an orthonormal basis $V_m=[\mathbf{v}_0,\dots,\mathbf{v}_{m-1}]$ of $\mathcal{K}_m$, with $AV_m=V_{m+1}\bar{H}_m$, so for $\mathbf{x}_m=\mathbf{x}_0+V_m\mathbf{y}$ and $\beta=\lVert\mathbf{r}_0\rVert$:
+  \begin{equation}
+    \lVert\mathbf{b}-A\mathbf{x}_m\rVert=\min_{\mathbf{y}}\lVert\beta\mathbf{e}_0-\bar{H}_m\mathbf{y}\rVert.
+  \end{equation}
+  Givens rotations reduce $\bar{H}_m$ to upper triangular $R_m$, and $\beta\mathbf{e}_0$ to $\mathbf{g}$:
+  \begin{equation}
+    R_m\mathbf{y}=\mathbf{g}_{0:m-1},\qquad \lVert\mathbf{b}-A\mathbf{x}_m\rVert=\lvert g_m\rvert.
+  \end{equation}
+  The residual norm is known at every iteration \emph{without} forming $\mathbf{x}_m$.
+\end{frame}
+
+\begin{frame}{GMRES: Algorithm}
+  \begin{algorithm}[H]
+    \caption{Unpreconditioned, unrestarted GMRES for $A x = b$}
+    \begin{algorithmic}[1]
+      \State $r_0 \gets b - A x_0$, \quad $\beta \gets \lVert r_0 \rVert$
+      \State $\tau \gets \varepsilon \, \lVert b \rVert$ \Comment{$\tau \gets \varepsilon$ if $b = 0$}
+      \State \textbf{if} $\beta < \tau$ \textbf{then return} $x_0$
+      \State $v_0 \gets r_0 / \beta$, \quad $g \gets \beta e_0$, \quad $m \gets 0$
+      \For{$j = 0, \dots, j_{\max} - 1$}
+      \State $w, h_{j+1,j} \gets$ \Call{Arnoldi}{$j$} \Comment{column $j$ of $\bar{H}$}
+      \State \Call{Givens}{$j$, $h_{j+1,j}$} \Comment{updates $R$, $g$; sets $m \gets j+1$}
+      \State \textbf{if} $\lvert g_{j+1} \rvert < \tau$ \textbf{then break} \Comment{$\lvert g_{j+1} \rvert = \lVert b - A x_{j+1} \rVert$}
+      \State $v_{j+1} \gets w / h_{j+1,j}$
+      \EndFor
+      \State \Return \Call{FormSolution}{$m$}
+    \end{algorithmic}
+  \end{algorithm}
+\end{frame}
+
+\begin{frame}{GMRES: Arnoldi Step}
+  \begin{algorithm}[H]
+    \caption{Arnoldi step with modified Gram--Schmidt}
+    \begin{algorithmic}[1]
+      \Procedure{Arnoldi}{$j$}
+      \State $w \gets A v_j$ \Comment{Kronecker products + gather-scatter}
+      \For{$i = 0, \dots, j$}
+      \State $r_{ij} \gets (w, v_i)$ \Comment{\texttt{MPI\_Allreduce}}
+      \State $w \gets w - r_{ij} v_i$
+      \EndFor
+      \State $h_{j+1,j} \gets \sqrt{(w, w)}$ \Comment{\texttt{MPI\_Allreduce}}
+      \State \Return $w$, $h_{j+1,j}$
+      \EndProcedure
+    \end{algorithmic}
+  \end{algorithm}
+  $(a,b)=\sum_k a_k b_k/\mu_k$, with $\mu_k$ the number of copies of node $k$, counts each shared node once.
+  Iteration $j$ needs $j+2$ reductions.
+\end{frame}
+
+\begin{frame}{GMRES: Givens Rotations}
+  \begin{algorithm}[H]
+    \caption{Update $R$ and $g$ with column $j$}
+    \begin{algorithmic}[1]
+      \Procedure{Givens}{$j$, $h_{j+1,j}$}
+      \For{$i = 0, \dots, j-1$} \Comment{apply previous rotations}
+      \State $\begin{pmatrix} r_{ij} \\ r_{i+1,j} \end{pmatrix} \gets
+        \begin{pmatrix} c_i & s_i \\ -s_i & c_i \end{pmatrix}
+        \begin{pmatrix} r_{ij} \\ r_{i+1,j} \end{pmatrix}$
+      \EndFor
+      \State $\rho \gets \sqrt{r_{jj}^2 + h_{j+1,j}^2}$
+      \State \textbf{if} $\rho = 0$ \textbf{then exit main loop} \Comment{$A$ singular; $m = j$}
+      \State $c_j \gets r_{jj} / \rho$, \quad $s_j \gets h_{j+1,j} / \rho$
+      \State $r_{jj} \gets \rho$ \Comment{$h_{j+1,j}$ rotated to $0$}
+      \State $g_{j+1} \gets -s_j g_j$, \quad $g_j \gets c_j g_j$, \quad $m \gets j+1$
+      \EndProcedure
+    \end{algorithmic}
+  \end{algorithm}
+  No communication: $R$, $c$, $s$, and $g$ are replicated on every rank.
+\end{frame}
+
+\begin{frame}{GMRES: Forming the Solution}
+  \begin{algorithm}[H]
+    \caption{Back substitution and solution update}
+    \begin{algorithmic}[1]
+      \Procedure{FormSolution}{$m$}
+      \For{$i = m-1, \dots, 0$} \Comment{solve $R_m y = g_{0:m-1}$}
+      \State $y_i \gets \bigl( g_i - \sum_{k=i+1}^{m-1} r_{ik} y_k \bigr) / r_{ii}$
+      \EndFor
+      \State \Return $x_0 + \sum_{i=0}^{m-1} y_i v_i$ \Comment{no communication}
+      \EndProcedure
+    \end{algorithmic}
+  \end{algorithm}
+  Done once, after the loop.
+  For $n$ local unknowns and $m$ iterations, per rank:
+  \begin{itemize}
+    \item Orthogonalization: $\mathcal{O}(nm^2)$ work, $m(m+3)/2$ reductions.
+    \item Forming $x$: $\mathcal{O}(m^2)$ back substitution + $\mathcal{O}(nm)$ update.
+    \item Storage: $m$ basis vectors of length $n$.
+  \end{itemize}
+\end{frame}
