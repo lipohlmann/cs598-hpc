@@ -1,11 +1,10 @@
 \begin{frame}{Weak Form}
   Approximate $\tilde{u}\approx u$, multiply \cref{eq:poisson} by a test function $v$, and integrate over $\Omega$.
   Integrating the diffusion and advection terms by parts gives surface integrals $\oint v\nabla u\cdot\hat{n}\odif{S}$ and $\oint uv\,\mathbf{c}\cdot\hat{n}\odif{S}$, which vanish because $u=v=0$ on $\partial\Omega$.
-  For the same reason, $-\int u\mathbf{c}\cdot\nabla v\odif{V}=\int v\mathbf{c}\cdot\nabla u\odif{V}$, which is the form we implement.
   What remains is:
   \begin{equation}
     \label{eq:weak-form}
-    \underbrace{\int \nabla u\cdot\nabla v\odif{V} +\int v\mathbf{c}\cdot\nabla u\odif{V} + \int uv\odif{V}}_{\mathcal{A}\left(u,v\right)}=\underbrace{\int fv\odif{V}}_{\mathcal{F}(v)}.
+    \underbrace{\int \nabla u\cdot\nabla v\odif{V} -\int u\mathbf{c}\cdot\nabla v\odif{V} + \int uv\odif{V}}_{\mathcal{A}\left(u,v\right)}=\underbrace{\int fv\odif{V}}_{\mathcal{F}(v)}.
   \end{equation}
 \end{frame}
 
