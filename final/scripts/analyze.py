@@ -359,6 +359,21 @@ def legend_title(g):
     return "preconditioner\n(hollow: hit iteration cap)"
 
 
+def grid_axes():
+    """2x2 grid for the three-panel figures: three plots, with the fourth cell
+    holding the legend, so the panels stay large on a 4:3 slide."""
+    fig, axs = plt.subplots(2, 2, figsize=(10, 7.8))
+    axs = axs.ravel()
+    axs[3].axis("off")
+    return fig, axs[:3], axs[3]
+
+
+def grid_legend(axes, legend_ax, title):
+    handles, labels = axes[0].get_legend_handles_labels()
+    legend_ax.legend(handles, labels, title=title, loc="center",
+                     fontsize=17, title_fontsize=17)
+
+
 def precond_sweep(df, figures, tables, name, xcol, xlabel, fixed):
     """Preconditioner comparison over one discretization parameter (xcol =
     nx for the h sweep, npts for the p sweep): GMRES iterations, time to
@@ -383,7 +398,7 @@ def precond_sweep(df, figures, tables, name, xcol, xlabel, fixed):
         set(g.precond) - set(PRECOND_ORDER)), ordered=True)
     g = g.sort_values(["precond", xcol]).reset_index(drop=True)
 
-    fig, axes = plt.subplots(1, 3, figsize=(15, 4.5))
+    fig, axes, legend_ax = grid_axes()
     for pc, gp in g.groupby("precond", observed=True):
         precond_plot(axes[0], gp[xcol], gp.iters_done, pc, gp.converged)
         precond_plot(axes[1], gp[xcol], gp.t_solve_max, pc, gp.converged)
@@ -404,7 +419,7 @@ def precond_sweep(df, figures, tables, name, xcol, xlabel, fixed):
         ax.set_xlabel(xlabel)
         ax.set_title(f"{t} ({fixed})")
         ax.grid(True, which="both", alpha=0.3)
-    axes[0].legend(title=legend_title(g))
+    grid_legend(axes, legend_ax, legend_title(g))
     fig.tight_layout()
     fig.savefig(figures / f"{name}.png", dpi=150)
     plt.close(fig)
@@ -442,7 +457,7 @@ def scaling_comparison(dfs, figures, tables, kind):
         rows.append(g)
     g = pd.concat(rows, ignore_index=True)
 
-    fig, axes = plt.subplots(1, 3, figsize=(15, 4.5))
+    fig, axes, legend_ax = grid_axes()
     for pc, gp in g.groupby("precond", sort=False):
         plot = axes[0].loglog if kind == "strong" else axes[0].semilogx
         precond_plot(axes[0], gp.ranks, gp.t_solve_max, pc, gp.converged, plot)
@@ -462,11 +477,10 @@ def scaling_comparison(dfs, figures, tables, kind):
         ax.set_xlabel("MPI ranks")
         rank_axis(ax, sorted(g.ranks.unique()))
         ax.grid(True, which="both", alpha=0.3)
-    axes[0].legend(title=legend_title(g))
+    grid_legend(axes, legend_ax, legend_title(g))
     axes[0].set_title("solve time")
     axes[1].set_title("cost per iteration")
     axes[2].set_title("efficiency per iteration")
-    fig.suptitle(f"{kind} scaling", fontsize=19)
     fig.tight_layout()
     fig.savefig(figures / f"{kind}_scaling_precond.png", dpi=150)
     plt.close(fig)

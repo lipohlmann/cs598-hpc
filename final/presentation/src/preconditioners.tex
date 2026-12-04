@@ -1,0 +1,36 @@
+% Notation: Q is the scatter and Q^T the gather (see gather_scatter.tex), so the
+% direct stiffness summation is QQ^T. W = diag(1/mu_k) is the inverse
+% multiplicity, as in the inner product on the Arnoldi slide.
+
+\begin{frame}{Right Preconditioning}
+  Solve $AM^{-1}\mathbf{y}=\mathbf{b}$, then $\mathbf{x}=M^{-1}\mathbf{y}$, with $M\approx A$ and $M^{-1}$ cheap to compute and apply.
+
+  Compared to unpreconditioned GMRES:
+  \begin{itemize}
+    \item \textbf{Arnoldi:} $\mathbf{w}\gets AM^{-1}\mathbf{v}_j$ instead of $A\mathbf{v}_j$, so one application of $M^{-1}$ per iteration.
+    \item \textbf{Solution:} $\mathbf{x}_m=\mathbf{x}_0+M^{-1}V_m\mathbf{y}$, one extra application of $M^{-1}$ at the end.
+    \item \textbf{Stopping test:} unchanged, since the residual is still the true residual $\lVert\mathbf{b}-A\mathbf{x}_m\rVert$.
+  \end{itemize}
+\end{frame}
+
+\begin{frame}{Jacobi Preconditioner}
+  Use the principal diagonal of the operator: $M=\operatorname{diag}(A)$.
+  \begin{itemize}
+    \item \textbf{Setup:} compute each element's diagonal, then one direct stiffness summation $QQ^T$ assembles it. Invert once.
+    \item \textbf{Apply:} one pointwise multiplication, $\mathbf{z}=M^{-1}\mathbf{r}$, with no communication.
+  \end{itemize}
+\end{frame}
+
+\begin{frame}{Additive Schwarz Preconditioner}
+  % TODO: cite Cai & Sarkis (1999) for restricted additive Schwarz
+  One overlapping block per element: $A_e=R_eAR_e^T$ (no convection), with $R_e$ picking element $e$'s nodes.
+  \begin{equation}
+    \mathbf{z}^e_L=A_e^{-1}\mathbf{r}^e_L,\qquad M^{-1}\mathbf{r}=W\,QQ^T\mathbf{z}_L,\qquad W=\operatorname{diag}(1/\mu_k)
+  \end{equation}
+  \begin{itemize}
+    \item \textbf{Local solves:} $A_e$ is a sum of Kronecker products, so fast diagonalization inverts it exactly in $\mathcal{O}\left((N+1)^4\right)$, about twice one element apply of $A$.
+    \item \textbf{Combine:} a direct stiffness summation $QQ^T$ adds the overlapping solutions, and multiplying by $W$ averages them.
+    \item \textbf{Communication:} one gather-scatter per apply, like $A$.
+  \end{itemize}
+  No coarse space, so iterations still grow with the element count.
+\end{frame}
