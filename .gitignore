@@ -396,3 +396,7 @@ build/
 /midterm/midterm
 
 /midterm/results/
+
+/final/final
+/final/results/vtk/
+/final/results/logs/

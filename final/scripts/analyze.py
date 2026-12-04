@@ -27,7 +27,10 @@ Definitions
   the time per GMRES iteration (the GMRES iteration count grows with the
   problem size, so the per-iteration efficiency isolates the parallel
   overhead). Time per iteration = solve time / matvecs (one per iteration
-  plus the initial residual).
+  plus the initial residual). The baseline T0 is the 2-rank run (see
+  WEAK_BASELINE_RANKS): the 1-rank Schwarz run converges before the
+  iteration cap, and its shorter Krylov basis makes each iteration cheaper,
+  so it is not comparable to the capped runs at larger rank counts.
 * GMRES runs that stopped at the iteration cap have iters = -1 in the CSV;
   the tables show the iterations done and a `converged` column.
 * Time breakdown of the solve: Kronecker products, gather-scatter (gslib),
@@ -58,6 +61,21 @@ import matplotlib.pyplot as plt  # noqa: E402
 import numpy as np  # noqa: E402
 import pandas as pd  # noqa: E402
 from matplotlib.ticker import FixedLocator, NullLocator  # noqa: E402
+
+# large text, so the figures stay readable on presentation slides
+plt.rcParams.update({
+    "font.size": 16,
+    "axes.titlesize": 17,
+    "axes.labelsize": 17,
+    "xtick.labelsize": 15,
+    "ytick.labelsize": 15,
+    "legend.fontsize": 14,
+    "legend.title_fontsize": 14,
+    "lines.linewidth": 2.2,
+    "lines.markersize": 8,
+    "savefig.bbox": "tight",  # never clip long labels
+})
+SMALL_TEXT = 14  # the breakdown legend (outside the axes)
 
 
 def rank_axis(ax, ranks, axis="x"):
@@ -107,9 +125,9 @@ def p_convergence(df, figures, tables):
     df = df.sort_values(["nx", "npts"])
     fig, ax = plt.subplots(figsize=(6, 4.5))
     for nx, g in df.groupby("nx"):
-        ax.semilogy(g["npts"], g["l2_error"], "o-", label=f"L2, {nx}^3 elements")
-        ax.semilogy(g["npts"], g["linf_error"], "s--", label=f"Linf, {nx}^3 elements")
-    ax.set_xlabel("GLL points per direction per element")
+        ax.semilogy(g["npts"], g["l2_error"], "o-", label=f"L2, ${nx}^3$ elements")
+        ax.semilogy(g["npts"], g["linf_error"], "s--", label=f"Linf, ${nx}^3$ elements")
+    ax.set_xlabel("GLL points per direction")
     ax.set_ylabel("error")
     ax.set_title("p-convergence")
     ax.grid(True, which="both", alpha=0.3)
@@ -153,8 +171,8 @@ def h_convergence(df, figures, tables):
     ax.set_xticklabels([f"1/{n}" if lx == 1 else f"{h:.3g}"
                         for h, n, lx in zip(hs["h"], hs["nx"], hs["lx"])])
     ax.set_xlabel("element size h")
-    ax.set_ylabel("L2 error at the GLL nodes")
-    ax.set_title("h-convergence (dotted: GLL-node superconvergence)")
+    ax.set_ylabel("L2 error (GLL nodes)")
+    ax.set_title("h-convergence")
     ax.grid(True, which="both", alpha=0.3)
     ax.legend()
     fig.tight_layout()
@@ -212,23 +230,23 @@ def breakdown_plot(g, figures, name, title):
     for ax in axes:
         ax.set_xticks(x, g["ranks"].astype(str))
         ax.set_xlabel("MPI ranks")
-    axes[0].set_ylabel("solve time [s] (max over ranks)")
+    axes[0].set_ylabel("solve time [s]")
     axes[1].set_ylabel("fraction of solve time")
     axes[0].set_title(title)
     axes[1].set_title(title + " (fractions)")
     # legend outside the axes (the bars fill both panels), in stacking order
     handles, labels = axes[1].get_legend_handles_labels()
     fig.legend(handles[::-1], labels[::-1], loc="center left",
-               bbox_to_anchor=(1.0, 0.5), fontsize=9, frameon=False)
+               bbox_to_anchor=(1.0, 0.5), fontsize=SMALL_TEXT, frameon=False)
     fig.tight_layout()
     fig.savefig(figures / f"{name}_breakdown.png", dpi=150, bbox_inches="tight")
     plt.close(fig)
 
 
 def precond_title(name):
-    """' (<precond>)' for strong_scaling_<precond>, '' for the main study."""
+    """', <precond>' for strong_scaling_<precond>, '' for the main study."""
     pc = name.split("_scaling")[1].lstrip("_")
-    return f" ({pc})" if pc else ""
+    return f", {pc}" if pc else ""
 
 
 def strong_scaling(df, figures, tables, name="strong_scaling"):
@@ -241,7 +259,7 @@ def strong_scaling(df, figures, tables, name="strong_scaling"):
     fig, axes = plt.subplots(1, 2, figsize=(11, 4.5))
     axes[0].loglog(g.ranks, g.speedup, "o-", label="measured")
     axes[0].loglog(g.ranks, g.ranks / p0, "k--", label="ideal")
-    axes[0].set_ylabel(f"speedup (relative to {p0} rank(s))")
+    axes[0].set_ylabel(f"speedup (vs {p0} rank{'s' if p0 > 1 else ''})")
     axes[1].semilogx(g.ranks, g.efficiency, "o-")
     axes[1].axhline(1.0, color="k", ls="--")
     axes[1].set_ylabel("parallel efficiency")
@@ -252,7 +270,7 @@ def strong_scaling(df, figures, tables, name="strong_scaling"):
         ax.grid(True, which="both", alpha=0.3)
     rank_axis(axes[0], g.ranks / p0, axis="y")  # ideal speedup values
     axes[0].legend()
-    axes[0].set_title(f"{title} ({int(g.dofs.iloc[0])} dofs)")
+    axes[0].set_title(f"{title} ({g.dofs.iloc[0] / 1e6:.0f}M dofs)")
     fig.tight_layout()
     fig.savefig(figures / f"{name}.png", dpi=150)
     plt.close(fig)
@@ -265,19 +283,32 @@ def strong_scaling(df, figures, tables, name="strong_scaling"):
                 .rename(columns={"iters_done": "gmres_iters"}), tables, name)
 
 
+WEAK_BASELINE_RANKS = 2  # see the module docstring
+
+
+def weak_baseline(g):
+    """Row of the weak-scaling baseline: the WEAK_BASELINE_RANKS run, or the
+    smallest rank count if that run is missing."""
+    match = g.index[g.ranks == WEAK_BASELINE_RANKS]
+    return g.loc[match[0] if len(match) else g.index[0]]
+
+
 def weak_scaling(df, figures, tables, name="weak_scaling"):
     g = timing_summary(df)
     title = "weak scaling" + precond_title(name)
-    g["efficiency_total"] = g.t_solve_max.iloc[0] / g.t_solve_max
-    g["efficiency_per_iter"] = g.t_per_iter.iloc[0] / g.t_per_iter
+    base = weak_baseline(g)
+    g["efficiency_total"] = base.t_solve_max / g.t_solve_max
+    g["efficiency_per_iter"] = base.t_per_iter / g.t_per_iter
 
     fig, axes = plt.subplots(1, 2, figsize=(11, 4.5))
     axes[0].semilogx(g.ranks, g.t_per_iter, "o-", label="time per GMRES iteration")
-    axes[0].set_ylabel("time per GMRES iteration [s]")
-    axes[1].semilogx(g.ranks, g.efficiency_per_iter, "o-", label="per iteration")
-    axes[1].semilogx(g.ranks, g.efficiency_total, "s--", label="total solve")
+    axes[0].set_ylabel("time per iteration [s]")
+    # efficiency only from the baseline up (the 1-rank run is not comparable)
+    ge = g[g.ranks >= base.ranks]
+    axes[1].semilogx(ge.ranks, ge.efficiency_per_iter, "o-", label="per iteration")
+    axes[1].semilogx(ge.ranks, ge.efficiency_total, "s--", label="total solve")
     axes[1].axhline(1.0, color="k", ls="--")
-    axes[1].set_ylabel("weak scaling efficiency")
+    axes[1].set_ylabel(f"efficiency (vs {int(base.ranks)} ranks)")
     axes[1].set_ylim(0, 1.2)
     axes[1].legend()
     for ax in axes:
@@ -285,7 +316,7 @@ def weak_scaling(df, figures, tables, name="weak_scaling"):
         rank_axis(ax, g.ranks)
         ax.grid(True, which="both", alpha=0.3)
     per_rank = int(g.dofs.iloc[0])
-    axes[0].set_title(f"{title} (~{per_rank} dofs per rank)")
+    axes[0].set_title(f"{title} (~{per_rank / 1e3:.0f}k dofs/rank)")
     fig.tight_layout()
     fig.savefig(figures / f"{name}.png", dpi=150)
     plt.close(fig)
@@ -321,6 +352,13 @@ def precond_plot(ax, x, y, pc, converged=None, plot=None):
                 mfc="white", mew=1.5)
 
 
+def legend_title(g):
+    """Legend title; notes the hollow markers when some runs hit the cap."""
+    if g.converged.all():
+        return "preconditioner"
+    return "preconditioner\n(hollow: hit iteration cap)"
+
+
 def precond_sweep(df, figures, tables, name, xcol, xlabel, fixed):
     """Preconditioner comparison over one discretization parameter (xcol =
     nx for the h sweep, npts for the p sweep): GMRES iterations, time to
@@ -351,8 +389,8 @@ def precond_sweep(df, figures, tables, name, xcol, xlabel, fixed):
         precond_plot(axes[1], gp[xcol], gp.t_solve_max, pc, gp.converged)
         precond_plot(axes[2], gp[xcol], gp.t_per_iter, pc, gp.converged)
     axes[0].set_ylabel("GMRES iterations")
-    axes[1].set_ylabel("solve time [s] (max over ranks)")
-    axes[2].set_ylabel("time per GMRES iteration [s]")
+    axes[1].set_ylabel("solve time [s]")
+    axes[2].set_ylabel("time per iteration [s]")
     titles = ["iterations", "time to solution", "cost per iteration"]
     for ax, t in zip(axes, titles):
         if xcol == "nx":
@@ -366,10 +404,7 @@ def precond_sweep(df, figures, tables, name, xcol, xlabel, fixed):
         ax.set_xlabel(xlabel)
         ax.set_title(f"{t} ({fixed})")
         ax.grid(True, which="both", alpha=0.3)
-    axes[0].legend(title="preconditioner")
-    if not g.converged.all():
-        axes[0].text(0.02, 0.98, "hollow: stopped at the iteration cap",
-                     transform=axes[0].transAxes, va="top", fontsize=8)
+    axes[0].legend(title=legend_title(g))
     fig.tight_layout()
     fig.savefig(figures / f"{name}.png", dpi=150)
     plt.close(fig)
@@ -389,7 +424,7 @@ def precond_h(df, figures, tables):
 def precond_p(df, figures, tables):
     nx = ", ".join(str(n) for n in sorted(df.nx.unique()))
     precond_sweep(df, figures, tables, "precond_p", "npts",
-                  "GLL points per direction per element", f"{nx}^3 elements")
+                  "GLL points per direction", f"${nx}^3$ elements")
 
 
 def scaling_comparison(dfs, figures, tables, kind):
@@ -403,7 +438,7 @@ def scaling_comparison(dfs, figures, tables, kind):
             p0, t0 = g.ranks.iloc[0], g.t_per_iter.iloc[0]
             g["efficiency_per_iter"] = p0 * t0 / (g.t_per_iter * g.ranks)
         else:
-            g["efficiency_per_iter"] = g.t_per_iter.iloc[0] / g.t_per_iter
+            g["efficiency_per_iter"] = weak_baseline(g).t_per_iter / g.t_per_iter
         rows.append(g)
     g = pd.concat(rows, ignore_index=True)
 
@@ -413,24 +448,25 @@ def scaling_comparison(dfs, figures, tables, kind):
         precond_plot(axes[0], gp.ranks, gp.t_solve_max, pc, gp.converged, plot)
         plot = axes[1].loglog if kind == "strong" else axes[1].semilogx
         precond_plot(axes[1], gp.ranks, gp.t_per_iter, pc, gp.converged, plot)
+        if kind == "weak":  # efficiency only from the baseline up
+            gp = gp[gp.ranks >= weak_baseline(gp).ranks]
         precond_plot(axes[2], gp.ranks, gp.efficiency_per_iter, pc, gp.converged,
                      axes[2].semilogx)
-    axes[0].set_ylabel("solve time [s] (max over ranks)")
-    axes[1].set_ylabel("time per GMRES iteration [s]")
-    axes[2].set_ylabel("parallel efficiency (per iteration)")
+    axes[0].set_ylabel("solve time [s]")
+    axes[1].set_ylabel("time per iteration [s]")
+    axes[2].set_ylabel("efficiency" if kind == "strong" else
+                       f"efficiency (vs {WEAK_BASELINE_RANKS} ranks)")
     axes[2].axhline(1.0, color="k", ls="--")
     axes[2].set_ylim(0, 1.2)
     for ax in axes:
         ax.set_xlabel("MPI ranks")
         rank_axis(ax, sorted(g.ranks.unique()))
         ax.grid(True, which="both", alpha=0.3)
-    axes[0].legend(title="preconditioner")
-    if not g.converged.all():
-        axes[0].text(0.02, 0.02, "hollow: stopped at the iteration cap",
-                     transform=axes[0].transAxes, va="bottom", fontsize=8)
-    axes[0].set_title(f"{kind} scaling: solve time")
-    axes[1].set_title(f"{kind} scaling: cost per iteration")
-    axes[2].set_title(f"{kind} scaling: efficiency per iteration")
+    axes[0].legend(title=legend_title(g))
+    axes[0].set_title("solve time")
+    axes[1].set_title("cost per iteration")
+    axes[2].set_title("efficiency per iteration")
+    fig.suptitle(f"{kind} scaling", fontsize=19)
     fig.tight_layout()
     fig.savefig(figures / f"{kind}_scaling_precond.png", dpi=150)
     plt.close(fig)

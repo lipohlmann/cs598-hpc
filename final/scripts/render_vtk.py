@@ -34,7 +34,7 @@ import pyvista as pv
 STYLES = ["slices", "stack", "isosurfaces", "cutaway", "error", "ranks"]
 DIVERGING = "RdBu_r"  # the solution is signed: white = 0
 BAR = dict(vertical=True, position_x=0.86, position_y=0.2, height=0.6, width=0.05,
-           title_font_size=22, label_font_size=18, fmt="%.2g")
+           title_font_size=36, label_font_size=30, fmt="%.2g")
 
 
 def log(msg):
@@ -86,7 +86,7 @@ def new_plotter(args):
 def finish(pl, mesh, args, style, title):
     pl.add_mesh(mesh.outline(), color="black", line_width=1.5)
     pl.add_axes(color="black", line_width=3)
-    pl.add_text(title, font_size=14, color="black", position="upper_left")
+    pl.add_text(title, font_size=22, color="black", position="upper_left")
     pl.camera_position = "iso"
     pl.camera.azimuth = args.azimuth
     pl.camera.elevation = args.elevation
