@@ -443,8 +443,8 @@ def precond_p(df, figures, tables):
 
 
 def scaling_comparison(dfs, figures, tables, kind):
-    """Strong or weak scaling of every preconditioner on one figure: solve
-    time, time per iteration and the efficiency based on the latter."""
+    """Strong or weak scaling of every preconditioner on one figure: time per
+    iteration and the efficiency based on it."""
     rows = []
     for pc, df in dfs.items():
         g = timing_summary(df)
@@ -457,31 +457,33 @@ def scaling_comparison(dfs, figures, tables, kind):
         rows.append(g)
     g = pd.concat(rows, ignore_index=True)
 
-    fig, axes, legend_ax = grid_axes()
+    # no solve-time panel: the runs stop at different iteration counts (most
+    # hit the cap), so only the per-iteration cost is comparable
+    fig, axes = plt.subplots(1, 2, figsize=(11, 5.2))
     for pc, gp in g.groupby("precond", sort=False):
         plot = axes[0].loglog if kind == "strong" else axes[0].semilogx
-        precond_plot(axes[0], gp.ranks, gp.t_solve_max, pc, gp.converged, plot)
-        plot = axes[1].loglog if kind == "strong" else axes[1].semilogx
-        precond_plot(axes[1], gp.ranks, gp.t_per_iter, pc, gp.converged, plot)
+        precond_plot(axes[0], gp.ranks, gp.t_per_iter, pc, gp.converged, plot)
         if kind == "weak":  # efficiency only from the baseline up
             gp = gp[gp.ranks >= weak_baseline(gp).ranks]
-        precond_plot(axes[2], gp.ranks, gp.efficiency_per_iter, pc, gp.converged,
-                     axes[2].semilogx)
-    axes[0].set_ylabel("solve time [s]")
-    axes[1].set_ylabel("time per iteration [s]")
-    axes[2].set_ylabel("efficiency" if kind == "strong" else
+        precond_plot(axes[1], gp.ranks, gp.efficiency_per_iter, pc, gp.converged,
+                     axes[1].semilogx)
+    axes[0].set_ylabel("time per iteration [s]")
+    axes[1].set_ylabel("efficiency" if kind == "strong" else
                        f"efficiency (vs {WEAK_BASELINE_RANKS} ranks)")
-    axes[2].axhline(1.0, color="k", ls="--")
-    axes[2].set_ylim(0, 1.2)
+    axes[1].axhline(1.0, color="k", ls="--")
+    axes[1].set_ylim(0, 1.2)
     for ax in axes:
         ax.set_xlabel("MPI ranks")
         rank_axis(ax, sorted(g.ranks.unique()))
         ax.grid(True, which="both", alpha=0.3)
-    grid_legend(axes, legend_ax, legend_title(g))
-    axes[0].set_title("solve time")
-    axes[1].set_title("cost per iteration")
-    axes[2].set_title("efficiency per iteration")
-    fig.tight_layout()
+    axes[0].set_title("cost per iteration")
+    axes[1].set_title("efficiency per iteration")
+    # legend in one row below the panels
+    handles, labels = axes[0].get_legend_handles_labels()
+    fig.legend(handles, labels, title=legend_title(g).replace("\n", " "),
+               loc="lower center", ncol=len(labels), bbox_to_anchor=(0.5, -0.02),
+               frameon=False)
+    fig.tight_layout(rect=(0, 0.14, 1, 1))
     fig.savefig(figures / f"{kind}_scaling_precond.png", dpi=150)
     plt.close(fig)
 
