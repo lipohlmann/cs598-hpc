@@ -37,7 +37,7 @@
       \hat{M}_z\otimes \hat{C}_y\otimes \hat{M}_x+
       \hat{C}_z\otimes \hat{M}_y\otimes \hat{M}_x+\\
       \hat{M}_z\otimes\hat{M}_y\otimes\hat{M}_x
-    \Big]\mathbf{u}_e=
+      \Big]\mathbf{u}_e=
     \mathbf{v}^T_e\left(\hat{M}_z\otimes\hat{M}_y\otimes\hat{M}_x\right)\mathbf{f}_e.
   \end{multline}
   $\hat{K}$, $\hat{C}$, and $\hat{M}$ are the 1D element \textit{stiffness}, \textit{convection}, and \textit{mass} matrices.
@@ -49,16 +49,16 @@
   \begin{subequations}
     \begin{align}
       \left(\hat{M}_n\right)_{ij} & =\frac{L_n}{2}\int_{-1}^{1}\ell_i\ell_j\odif{r}
-                                  \approx \frac{L_n}{2}\rho_i\,\delta_{ij}                                                                      \\
+      \approx \frac{L_n}{2}\rho_i\,\delta_{ij}                                                        \\
       \left(\hat{K}_n\right)_{ij} & =\frac{2}{L_n}\int_{-1}^{1}\odv{\ell_i}{r}\odv{\ell_j}{r}\odif{r}
-                                  \approx \frac{2}{L_n}\sum_{k=0}^{N}\rho_k \odv{\ell_i}{r}(r_k)\odv{\ell_j}{r}(r_k)                            \\
+      \approx \frac{2}{L_n}\sum_{k=0}^{N}\rho_k \odv{\ell_i}{r}(r_k)\odv{\ell_j}{r}(r_k)              \\
       \left(\hat{C}_n\right)_{ij} & =\int_{-1}^{1}\ell_i\odv{\ell_j}{r}\odif{r}
-                                  \approx \rho_i\odv{\ell_j}{r}(r_i)
+      \approx \rho_i\odv{\ell_j}{r}(r_i)
     \end{align}
   \end{subequations}
   \begin{itemize}
     \item $\hat{M}_n$ is \emph{diagonal}, so it is trivial to invert.
     \item $\hat{K}_n$ is \emph{dense} but \emph{SPD}.
-    \item $\hat{C}_n$ is \emph{dense} and \emph{nonsymmetric}.
+    \item $\hat{C}_n$ is \emph{gross} (\emph{dense} and \emph{nonsymmetric}).
   \end{itemize}
 \end{frame}
