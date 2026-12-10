@@ -392,7 +392,93 @@ Above $n/P \approx 10^5$, then, contention for node resources rather than messag
 \FloatBarrier
 \section*{Question 3: Jacobi-preconditioned Conjugate Gradient}
 
+Next, we implement a parallel preconditioned conjugate gradient (PCG).
+As an iterative method solving a linear system $Au = b$, PCG is characterized by requiring sucessive application of the system matrix $A$ to a vector.
+In terms of parallel implementation, a distributed matvec function is coded up.
+It also requires several scalar reductions per step.
+The matvec which involves a halo or ghost exchange will be higher communication volume, but is processor to processor.
+Alternatively, the reductions are global. This means that the problem size dictates how these two relate in cost.
+Additionally, PCG may be preconditioned with an operator $M^{-1} \approx A^{-1}$.
+This costs one $M^{-1}$ matvec per iteration aswell as a application of $A$.
+
+\cref{fig:pcg-kappa} shows the convergence of Jacobi preconditioned PCG.
+We may compare this to~\cref{fig:kappa} which just considers Jacobi iteration.
+It is entirely expected that PCG will converge in multiple orders of magnitude fewer iterations.
+Despite the fact that PCG requires the reductions and a more expensive iteration step, this trade off is typically worthwhile, usually by a large margin.
+Additionally, we compare these methods directly in~\cref{fig:pcg-vs-jacobi}. We see that PCG not only requires fewer iterations to achieve the same tolerance,
+but the number of iterations required grows less quickly with $N$. This is because PCG converges in $O(\sqrt{\kappa})$. Preconditioning also helps reduce $\kappa$.
+Discussion of parallel efficiency and GFLOPS is saved for question 4 when we may compare with the coarse grid correction.
+
+\begin{figure}[htbp]
+  \centering
+  \includegraphics[width=\linewidth]{figures/q3_kappa.pdf}
+  \caption{PCG iterations to reduce the relative residual by $10^{-d}$ ($P = 16$).
+    (a) Iterations against $N$; dashed: $d\sqrt{\kappa}$.
+    (b) Iterations per unit of $\sqrt{\kappa}$ against $d$.}
+  \label{fig:pcg-kappa}
+\end{figure}
+
+\begin{figure}[htbp]
+  \centering
+  \includegraphics[width=0.55\linewidth]{figures/q3_vs_jacobi.pdf}
+  \caption{Iterations to $d = 8$ digits, Jacobi against PCG; dashed: slopes 2 and 1.}
+  \label{fig:pcg-vs-jacobi}
+\end{figure}
+
+\FloatBarrier
 \section*{Question 4: Coarse-Grid Correction}
+Last, we consider a coarse level that we may use to apply a coarse grid correction with PCG.
+This helps PCG capture certain global structures of the problem cheaply.
+\cref{fig:coarse} shows how the iterations scale with with the fine to coarse grid ratio, how it compares to plain PCG, and the fraction of solve time in the coarse correction.
+We see that the smaller the fine to coarse grid ratio is, the fewer iterations PCG take. This is becasuse the coarse space is solved for exactly, and the closer it is in size to the fine space, the closer we get to a direct solve.
+We see that in time to solution there is a nice minimum in terms of how big the coarse space is occuring at $N_c = 32$ for all the $N$ we tested.
+This minimum is realized as a balancing point between the coarse space being cheap enough to solve and also correcting well. 
+As expected, the share of time spent in the coarse solve grows with $N_c$ where it nears $100\%$ of the solve time at $N_c = 128$.
+
+
+\begin{figure}[htbp]
+  \centering
+  \includegraphics[width=\linewidth]{figures/q4_coarse.pdf}
+  \caption{PCG with the coarse-grid correction on an $N_c \times N_c$ coarse grid ($P = 16$, $d = 8$).
+    (a) Iterations against $H/h = N/N_c$.
+    (b) Solve time relative to plain PCG at the same $N$; circled: the fastest $N_c$.
+    (c) Fraction of the solve time spent in the coarse correction.}
+  \label{fig:coarse}
+\end{figure}
+
+Now we look at the Parallel efficiency and throughput of all of the methods we have.
+this is displayed in~\cref{fig:scaling-krylov}. Most of these methods tell a similar story in terms of problem size subscription per rank $n/P$.
+As the number of point per rank increases, the problem becomes better subscribed while memory contention is not an issue, and we can make good use out of the processor's flops.
+Eventually, we hit an inflection point where memory contention comes in to play more arount $n/P = 10^5$.
+The only exception is jacobi interation which starts to plateau instread of turning down sharply.
+This is due to the nature of jacobi iteration where the diagonal is inverted and applied. This is cheap in terms of memory and is cache efficient.
+Of the Krylov methods, while they achieve peak parallel efficiency and GFLOPS at the same number of points per rank, the peak itself is different.
+The PCG with coarse correction outperforms plain PCG, with a slight edge to a bigger coarse space. 
+This is because more local work is done per step with the coarse correction minimizing communication per FLOP as we converge.
+While Jacobi iteration achieves a higher parallel efficiency, it never achieves as many GFLOPS.
+
+\begin{figure}[htbp]
+  \centering
+  \includegraphics[width=\linewidth]{figures/scaling_eff.pdf}
+  \caption{Fixed-iteration timings on the campus cluster ($P = 16$: two exclusive nodes, 8 ranks each, best of three runs).
+    (a) Parallel efficiency; dotted: where each solver reaches $E = 0.8$.
+    (b) Performance at $P = 16$.}
+  \label{fig:scaling-krylov}
+\end{figure}
+
+Lastly, we may look at where the time goes in the solve for the Krylov methods.
+This is seen in~\cref{fig:breakdown-krylov}. Part (a) of this figure shows plain jacobi PCG.
+As we add points to each rank, the time starts soff being spent more in the all-reduce and less in the halo exchange and narrows as that increases.
+This makes sense because the more points are added to the rank, the greater the share of the time in local computation. 
+Looking at the coarse space cases, we see that the coarse correction is even more expensive than the other parts of PCG communication, but that is largely due to its allreduces which follow a similar trend to the plain PCG allreduce.
+Ultimatly, though the coarse correction is the more expensive part of each iteration it is still favorable due to the reduced itertion counts and increased local work.
+
+\begin{figure}[htbp]
+  \centering
+  \includegraphics[width=\linewidth]{figures/scaling_breakdown.pdf}
+  \caption{Where the time goes at $P = 16$. The fractions are maxima over ranks and include waiting, so they can sum to more than one.}
+  \label{fig:breakdown-krylov}
+\end{figure}
 
 
 \end{document}
